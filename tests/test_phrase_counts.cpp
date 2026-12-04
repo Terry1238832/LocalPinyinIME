@@ -72,6 +72,16 @@ int main() {
     REQUIRE_EQ(engine.lookup(L"m", L"").front().text, std::wstring(L"呒"));
     REQUIRE_EQ(engine.lookup(L"nin", L"").front().text, std::wstring(L"您"));
 
+    // Initials with a character that has no initial: a, e and o stand for
+    // 啊, 饿 and the like. A slip in a spelled word, or a syllable still being
+    // typed, is not read that way.
+    REQUIRE_EQ(engine.lookup(L"hjbja", L"").front().text, std::wstring(L"好久不见啊"));
+    REQUIRE_EQ(engine.lookup(L"rhda", L"").front().text, std::wstring(L"人好多啊"));
+    REQUIRE_EQ(engine.lookup(L"wydel", L"").front().text, std::wstring(L"我有点饿了"));
+    REQUIRE_EQ(engine.lookup(L"kna", L"").front().text, std::wstring(L"看"));
+    REQUIRE_EQ(engine.lookup(L"hqo", L"").front().text, std::wstring(L"好"));
+    REQUIRE_EQ(engine.lookup(L"zho", L"").front().text, std::wstring(L"中"));
+
     // Past the first nine: every character read shi, none listed twice, and
     // the first syllable's characters after a sentence keep the rest typed.
     const auto shi = engine.lookup(L"shi", L"");

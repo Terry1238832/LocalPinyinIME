@@ -124,6 +124,8 @@ struct ScoreWeights {
     size_t tail_initials_longest = 4;
     bool tail_initials_reach = true;
     bool tail_initials_back = false;
+    bool vowel_initials = true;
+    int vowel_initials_slip = 600;
     size_t tail_initials_paths = 5;
     size_t tail_initials_readings = 6;
     int tail_initials_penalty = 600;
@@ -549,6 +551,41 @@ bool looks_like_initials(const std::wstring& input) {
     });
 }
 
+// Initials with a character that has no initial (zmza, 这么早啊; ewsl, 饿我
+// 死了): a, e and o stand for 啊, 饿, 哦 and the like. Only when the spelling
+// reads nothing from the start (but a leading a, e or o), two consonants stand
+// together somewhere (zm, not the zho of a zhong being typed), and there is no
+// i, u or v and no two vowels in a row (hsao is a slip in hao).
+bool looks_like_vowel_initials(const std::wstring& input, size_t spelled) {
+    constexpr std::wstring_view vowels = L"aeo";
+    if (input.size() < 3 || input.size() > kLongestInitialsInput) return false;
+    bool vowel = false;
+    bool pair = false;
+    for (size_t index = 0; index < input.size(); ++index) {
+        const wchar_t letter = input[index];
+        if (letter < L'a' || letter > L'z' || letter == L'i' || letter == L'u' || letter == L'v') return false;
+        const bool is_vowel = vowels.find(letter) != std::wstring_view::npos;
+        const bool after_vowel = index > 0 && vowels.find(input[index - 1]) != std::wstring_view::npos;
+        if (is_vowel && after_vowel) return false;
+        vowel = vowel || is_vowel;
+        if (!is_vowel && index > 0 && !after_vowel && !(letter == L'h' && std::wstring_view(L"zcs").find(input[index - 1]) != std::wstring_view::npos))
+            pair = true;
+    }
+    return vowel && pair && (spelled == 0 || (spelled == 1 && vowels.find(input[0]) != std::wstring_view::npos));
+}
+
+// Whether one slip (a key doubled, swapped, missed or its neighbour hit) makes
+// the input a lexicon word (kna, 看) or, from six letters, spelled syllables
+// (chdeshenme): typing correction handles those. Initials typed on purpose
+// are seldom one key from either.
+bool one_slip_from_pinyin(const Dictionary& dictionary, const std::wstring& input) {
+    for (const auto& correction : spelling_corrections(input, false)) {
+        if (correction.cost > weights().vowel_initials_slip) break;
+        if (dictionary.has_key(correction.pinyin) || (input.size() >= 6 && EnglishTerms::reads_as_pinyin(correction.pinyin))) return true;
+    }
+    return false;
+}
+
 // Reorders the candidates that read the whole input by their decoder score
 // plus the neural model's probability of the sentence after the preceding
 // clause. A first choice the decoder did not rank first (placed there by
@@ -849,19 +886,26 @@ const std::vector<Candidate>& PinyinEngine::characters_for_initial(const std::ws
     static constexpr const wchar_t* kFinals[] = {L"", L"a", L"o", L"e", L"i", L"u", L"v", L"ai", L"ei", L"ao", L"ou", L"an", L"en", L"ang", L"eng", L"ong", L"ia", L"ie", L"iu", L"in", L"ing", L"ian",
                                                  L"iao", L"iang", L"iong", L"ua", L"uo", L"ui", L"un", L"uai", L"uan", L"uang", L"ue", L"ve", L"er", L"r"};
     std::vector<Candidate> characters;
-    const auto add = [&](const std::wstring& start) {
-        for (const wchar_t* final_part : kFinals) {
-            const std::wstring syllable = start + final_part;
-            if (!Dictionary::is_syllable(syllable)) continue;
-            for (const auto& word : dictionary_.lookup(syllable)) {
-                if (word.text.size() != 1 || !all_han(word.text)) continue;
-                const auto same = std::find_if(characters.begin(), characters.end(), [&](const auto& item) { return item.text == word.text; });
-                if (same == characters.end()) characters.push_back(word);
-                else if (same->base_score < word.base_score) *same = word;
-            }
+    const auto add_syllable = [&](const std::wstring& syllable) {
+        if (!Dictionary::is_syllable(syllable)) return;
+        for (const auto& word : dictionary_.lookup(syllable)) {
+            if (word.text.size() != 1 || !all_han(word.text)) continue;
+            const auto same = std::find_if(characters.begin(), characters.end(), [&](const auto& item) { return item.text == word.text; });
+            if (same == characters.end()) characters.push_back(word);
+            else if (same->base_score < word.base_score) *same = word;
         }
     };
-    add(initial);
+    const auto add = [&](const std::wstring& start) {
+        for (const wchar_t* final_part : kFinals) add_syllable(start + final_part);
+    };
+    if (initial == L"a" || initial == L"e" || initial == L"o") {
+        // A syllable without an initial is typed as its first letter: a for
+        // 啊, 爱, 安; e for 饿, 而, 嗯; o for 哦, 欧.
+        static constexpr const wchar_t* kVowelSyllables[] = {L"a", L"ai", L"an", L"ang", L"ao", L"e", L"ei", L"en", L"eng", L"er", L"o", L"ou"};
+        for (const wchar_t* syllable : kVowelSyllables) if (syllable[0] == initial[0]) add_syllable(syllable);
+    } else {
+        add(initial);
+    }
     // z, c and s also begin zh, ch and sh syllables.
     if (initial == L"z" || initial == L"c" || initial == L"s") add(initial + L"h");
     std::stable_sort(characters.begin(), characters.end(), [](const auto& left, const auto& right) { return left.base_score > right.base_score; });
@@ -940,6 +984,8 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"tpaths") next.tail_initials_paths = static_cast<size_t>(value);
         else if (key == L"treach") next.tail_initials_reach = value != 0.0;
         else if (key == L"tback") next.tail_initials_back = value != 0.0;
+        else if (key == L"vinit") next.vowel_initials = value != 0.0;
+        else if (key == L"vslip") next.vowel_initials_slip = static_cast<int>(value);
         else if (key == L"treads") next.tail_initials_readings = static_cast<size_t>(value);
         else if (key == L"tpen") next.tail_initials_penalty = static_cast<int>(value);
         else if (key == L"trad") next.demote_traditional = value != 0;
@@ -1112,7 +1158,14 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
         }
     }
     bool initials = false;
-    if (weights().initials && dp.back().empty() && !mixed && parsed.boundaries.empty() && looks_like_initials(normalized)) {
+    const auto initials_input = [&] {
+        if (looks_like_initials(normalized)) return true;
+        if (!weights().vowel_initials) return false;
+        size_t spelled = 0;
+        for (size_t offset = 0; offset < dp.size(); ++offset) if (!dp[offset].empty()) spelled = offset;
+        return looks_like_vowel_initials(normalized, spelled) && !one_slip_from_pinyin(dictionary_, normalized);
+    };
+    if (weights().initials && dp.back().empty() && !mixed && parsed.boundaries.empty() && initials_input()) {
         DecodeReuse shared;
         if (initials_cache_ && weights().initials_reuse && initials_cache_->context == context && initials_cache_->epoch == decode_epoch_) {
             size_t common = 0;
