@@ -32,7 +32,8 @@ std::string json_string(const std::string& value) {
 // choosing the expected text each time (as committing it does), starting from
 // an empty learning record.
 int wmain(int argc, wchar_t** argv) {
-    bool keystrokes = false, use_context = true, scores = false, learn = false, warm = false, valid = argc >= 3;
+    bool keystrokes = false, use_context = true, scores = false, learn = false, warm = false, more = false,
+         valid = argc >= 3;
     unsigned domains = 0;
     for (int index = 3; index < argc; ++index) {
         const std::wstring flag = argv[index];
@@ -41,12 +42,15 @@ int wmain(int argc, wchar_t** argv) {
         else if (flag == L"--scores") scores = true;
         else if (flag == L"--learn") learn = true;
         else if (flag == L"--warm") warm = true;
+        // --more: each lookup also lists the candidates past the first page,
+        // as the text service does on every key; listed_rank counts them.
+        else if (flag == L"--more") more = true;
         else if (flag.starts_with(L"--weights=")) valid = valid && localpinyin::PinyinEngine::set_evaluation_weights(flag.substr(10));
         else if (flag.starts_with(L"--domains=")) domains = localpinyin::parse_usage_domains(flag.substr(10));
         else valid = false;
     }
     if (!valid) {
-        std::cerr << "Usage: LocalPinyinImeEval <directory containing dictionary/> <cases.tsv> [--keystrokes] [--no-context] [--scores] [--learn] [--warm] [--domains=coding,daily]\n";
+        std::cerr << "Usage: LocalPinyinImeEval <directory containing dictionary/> <cases.tsv> [--keystrokes] [--no-context] [--scores] [--learn] [--warm] [--more] [--domains=coding,daily]\n";
         return 2;
     }
     localpinyin::PinyinEngine engine(localpinyin::DictionaryLoadMode::Empty);
@@ -83,12 +87,14 @@ int wmain(int argc, wchar_t** argv) {
                 const auto started = std::chrono::steady_clock::now();
                 const auto interim = engine.lookup(wide_pinyin.substr(0, end), preceding);
                 if (interim.empty()) return 6;
+                if (more) (void)engine.more_candidates(wide_pinyin.substr(0, end), interim);
                 typing_durations.push_back(std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now()-started).count());
             }
         }
         const auto begin = std::chrono::steady_clock::now();
         const auto candidates = engine.lookup(wide_pinyin, preceding);
+        const auto extra = more ? engine.more_candidates(wide_pinyin, candidates) : decltype(candidates){};
         const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - begin).count();
         int rank = 0;
         std::cout << "{\"pinyin\":" << json_string(pinyin)
@@ -102,6 +108,13 @@ int wmain(int argc, wchar_t** argv) {
             if (text == expected) rank = static_cast<int>(index + 1);
         }
         std::cout << "],\"expected_rank\":" << rank;
+        if (more) {
+            int listed = rank;
+            for (size_t index = 0; !listed && index < extra.size(); ++index)
+                if (localpinyin::wide_to_utf8(extra[index].text) == expected)
+                    listed = static_cast<int>(candidates.size() + index + 1);
+            std::cout << ",\"listed_rank\":" << listed;
+        }
         if (scores) {
             std::cout << ",\"scores\":[";
             for (size_t index = 0; index < candidates.size(); ++index)

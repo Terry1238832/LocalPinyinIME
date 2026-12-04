@@ -51,6 +51,13 @@ public:
     [[nodiscard]] static bool is_tool_input(const std::wstring& typed);
     [[nodiscard]] std::vector<Candidate> lookup(const std::wstring& typed,
                                                const std::wstring& preceding_text = L"") const;
+    // Candidates to page to after `shown` (what lookup gave): the other words
+    // reading the whole input, then the words and characters of its first
+    // syllables, longest reading first, so a rare homophone (第 10 个以后的单字)
+    // can still be chosen. None repeats `shown`; `shown` plus these is at most
+    // kMaxListedCandidates. Prefix choices carry consumed_pinyin like lookup's.
+    [[nodiscard]] std::vector<Candidate> more_candidates(const std::wstring& typed,
+                                                        const std::vector<Candidate>& shown) const;
     UserLexiconRefreshResult refresh_user_lexicon_if_needed(bool composition_active);
     // One short step of preparing indexes that would otherwise stall the
     // first keystroke of each initial; false once nothing is left to prepare.

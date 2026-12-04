@@ -49,6 +49,8 @@ export interface Settings {
   clipboardHistory: ClipboardHistory;
   clipboardRetentionDays: number;
   shiftToggleEnabled: boolean;
+  // CapsLock pressed twice quickly switches Chinese and English (on by default).
+  capsDoubleToggle: boolean;
   predictionEnabled: boolean;
 }
 

@@ -7,7 +7,12 @@
 
 namespace localpinyin {
 
+// The first page: what the engine ranks with every model (and what the
+// evaluation counts as "top nine").
 inline constexpr size_t kMaxCandidateCount = 9;
+// Everything that can be paged to after it (PinyinEngine::more_candidates):
+// the input's other whole words, then the first syllable's words and characters.
+inline constexpr size_t kMaxListedCandidates = 99;
 
 struct Candidate {
     std::wstring text;

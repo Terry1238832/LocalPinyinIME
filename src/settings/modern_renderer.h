@@ -84,6 +84,9 @@ private:
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> stroke_style_;
     std::map<std::tuple<int, int, std::wstring>, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
     std::map<std::tuple<int, int, std::wstring>, float> baselines_;
+    // Measured widths: the candidate window measures every listed candidate
+    // (up to 99) on each key, and the same texts come back key after key.
+    std::map<std::tuple<int, int, std::wstring, std::wstring>, int> widths_;
     // Decoded pictures per target (bitmaps belong to the target that made them).
     std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap>> opaque_images_;
     std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap>> alpha_images_;

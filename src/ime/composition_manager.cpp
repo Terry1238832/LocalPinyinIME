@@ -183,6 +183,31 @@ private:
     size_t max_units_;
 };
 
+class CompositionPasswordEditSession final : public ITfEditSession {
+public:
+    CompositionPasswordEditSession(CompositionManager* manager, ITfContext* context, bool* password)
+        : manager_(manager), context_(context), password_(password) {
+        dll_add_ref();
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != __uuidof(ITfEditSession)) return E_NOINTERFACE;
+        *out = static_cast<ITfEditSession*>(this); AddRef(); return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
+    ULONG STDMETHODCALLTYPE Release() override { const long n = InterlockedDecrement(&refs_); if (!n) delete this; return n; }
+    HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie cookie) override {
+        return manager_->do_read_password_field(cookie, context_.Get(), password_);
+    }
+private:
+    ~CompositionPasswordEditSession() { dll_release(); }
+    long refs_ = 1;
+    CompositionManager* manager_;
+    Microsoft::WRL::ComPtr<ITfContext> context_;
+    bool* password_;
+};
+
 class CompositionReplaceEditSession final : public ITfEditSession {
 public:
     CompositionReplaceEditSession(CompositionManager* manager, ITfContext* context, std::wstring expected,
@@ -222,6 +247,27 @@ EditSessionRequestResult request_readonly_session(ITfContext* context, TfClientI
     HRESULT session_result = E_FAIL;
     const HRESULT hr = context->RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READ, &session_result);
     return make_edit_session_request_result(hr, session_result);
+}
+
+// Whether the host marks the text at `range` as a password (input scope).
+// Hosts that cannot report a scope (RichEdit answers E_FAIL) are not.
+bool range_is_password(TfEditCookie cookie, ITfContext* context, ITfRange* range) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ITfReadOnlyProperty> property;
+    if (FAILED(context->GetAppProperty(GUID_PROP_INPUTSCOPE, &property)) || !property) return false;
+    VARIANT value; VariantInit(&value);
+    bool password = false;
+    if (SUCCEEDED(property->GetValue(cookie, range, &value)) && value.vt == VT_UNKNOWN && value.punkVal) {
+        ComPtr<ITfInputScope> scope;
+        if (SUCCEEDED(value.punkVal->QueryInterface(IID_PPV_ARGS(&scope)))) {
+            InputScope* values = nullptr; UINT count = 0;
+            if (SUCCEEDED(scope->GetInputScopes(&values, &count))) for (UINT i = 0; i < count; ++i)
+                if (values[i] == IS_PASSWORD || values[i] == IS_NUMERIC_PASSWORD) password = true;
+            CoTaskMemFree(values);
+        }
+    }
+    VariantClear(&value);
+    return password;
 }
 
 void log_composition_hr(const wchar_t* message, HRESULT hr) {
@@ -364,6 +410,32 @@ HRESULT CompositionManager::read_preceding_text(ITfContext* context, TfClientId 
     return last_edit_session_result_.effective_hr();
 }
 
+bool CompositionManager::password_field(ITfContext* context, TfClientId client_id) {
+    if (!context) return false;
+    bool password = false;
+    auto* session = new (std::nothrow) CompositionPasswordEditSession(this, context, &password);
+    if (!session) return false;
+    // Not recorded as the last edit session: this check runs on every key
+    // that could start typing and says nothing about the document's text.
+    const auto result = request_readonly_session(context, client_id, session);
+    session->Release();
+    return SUCCEEDED(result.effective_hr()) && password;
+}
+
+HRESULT CompositionManager::do_read_password_field(TfEditCookie cookie, ITfContext* context, bool* password) {
+    using Microsoft::WRL::ComPtr;
+    *password = false;
+    TF_SELECTION selection{};
+    ULONG fetched = 0;
+    const HRESULT hr = context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
+    ComPtr<ITfRange> range;
+    range.Attach(selection.range);
+    if (FAILED(hr)) return hr;
+    if (fetched != 1 || !range) return S_FALSE;
+    *password = range_is_password(cookie, context, range.Get());
+    return S_OK;
+}
+
 HRESULT CompositionManager::do_read_preceding_text(TfEditCookie cookie, ITfContext* context,
     std::wstring* text, ITfRange** caret, ITfRange* expected_caret, size_t max_units) {
     using Microsoft::WRL::ComPtr;
@@ -392,22 +464,7 @@ HRESULT CompositionManager::do_read_preceding_text(TfEditCookie cookie, ITfConte
     // not inspect preceding characters before checking for protected fields.
     // Some hosts cannot report a scope at all (RichEdit answers E_FAIL): they
     // are read, as password fields put TSF in secure mode anyway.
-    ComPtr<ITfReadOnlyProperty> property;
-    if (SUCCEEDED(context->GetAppProperty(GUID_PROP_INPUTSCOPE, &property)) && property) {
-        VARIANT value; VariantInit(&value);
-        bool protected_input = false;
-        if (SUCCEEDED(property->GetValue(cookie, range.Get(), &value)) && value.vt == VT_UNKNOWN && value.punkVal) {
-            ComPtr<ITfInputScope> scope;
-            if (SUCCEEDED(value.punkVal->QueryInterface(IID_PPV_ARGS(&scope)))) {
-                InputScope* values = nullptr; UINT count = 0;
-                if (SUCCEEDED(scope->GetInputScopes(&values, &count))) for (UINT i = 0; i < count; ++i)
-                    if (values[i] == IS_PASSWORD || values[i] == IS_NUMERIC_PASSWORD) protected_input = true;
-                CoTaskMemFree(values);
-            }
-        }
-        VariantClear(&value);
-        if (protected_input) return S_FALSE;
-    }
+    if (range_is_password(cookie, context, range.Get())) return S_FALSE;
     ComPtr<ITfRange> caret_copy;
     if (caret) { hr = range->Clone(&caret_copy); if (FAILED(hr)) return hr; }
     LONG shifted = 0;

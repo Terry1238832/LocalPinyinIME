@@ -260,6 +260,9 @@ InputModeOptions SettingsStore::read_input_mode_options() const {
     options.tab_translate = parse_bool(setting_value(text, L"tabTranslate"), false);
     // Added in 0.19.
     options.panel_double_tab = parse_bool(setting_value(text, L"panelDoubleTab"), true);
+    // Added in 1.14: CapsLock twice switches Chinese and English, on until
+    // turned off.
+    options.caps_double_toggle = parse_bool(setting_value(text, L"capsDoubleToggle"), true);
     options.panel_resident = parse_bool(setting_value(text, L"panelResident"), false);
     const std::wstring clipboard = setting_value(text, L"clipboardHistory");
     options.clipboard_history = clipboard == L"on" ? InputModeOptions::ClipboardHistory::On
@@ -356,6 +359,8 @@ bool SettingsStore::save_options(const CandidateWindowOptions& candidate_options
     text += input_mode_options.tab_translate ? L"true" : L"false";
     text += L",\n    \"panelDoubleTab\": ";
     text += input_mode_options.panel_double_tab ? L"true" : L"false";
+    text += L",\n    \"capsDoubleToggle\": ";
+    text += input_mode_options.caps_double_toggle ? L"true" : L"false";
     text += L",\n    \"panelResident\": ";
     text += input_mode_options.panel_resident ? L"true" : L"false";
     text += L",\n    \"englishAutocorrect\": ";

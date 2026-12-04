@@ -7,7 +7,7 @@
 import { app, session, shell, type Session } from 'electron';
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { UpdateStatus } from '../src/types';
 
@@ -26,6 +26,11 @@ const RELEASE_PAGES = testFeed ? new URL(testFeed).origin + '/' : `https://githu
 // Opening settings checks at most this often.
 const AUTO_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const MAX_INSTALLER_BYTES = 400 * 1024 * 1024;
+// Release information and checksums are small: the whole request gets this
+// long. The installer may take as long as it needs while data keeps coming;
+// it gives up only when nothing arrives for IDLE_TIMEOUT_MS.
+const SMALL_REQUEST_TIMEOUT_MS = 20_000;
+const IDLE_TIMEOUT_MS = 30_000;
 
 type Release = { version: string; page: string; notes: string; published: string; installer?: { name: string; size: number; url: string }; checksum?: string };
 // What the last check found survives a restart: "current" is shown as is,
@@ -38,6 +43,31 @@ let installerPath: string | null = null;
 let preferences: Preferences = { autoCheck: true };
 let status: UpdateStatus = { state: 'idle', current: app.getVersion(), autoCheck: true };
 let publish: (value: UpdateStatus) => void = () => undefined;
+
+// Aborts when `touch` has not been called for IDLE_TIMEOUT_MS.
+function idleWatchdog() {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const touch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), IDLE_TIMEOUT_MS);
+  };
+  touch();
+  return { signal: controller.signal, touch, stop: () => clearTimeout(timer) };
+}
+
+// Installers of this version or older were installed already (or were
+// skipped), and an unfinished download is never resumed: both are removed
+// when settings opens, so updates do not pile up on disk.
+async function removeStaleInstallers() {
+  let names: string[];
+  try { names = await readdir(downloadDirectory()); } catch { return; }
+  await Promise.all(names.map(async name => {
+    const match = /^LocalPinyinIME-(\d+\.\d+\.\d+)-x64\.exe(\.partial)?$/.exec(name);
+    if (!match || (!match[2] && compareVersions(match[1], app.getVersion()) > 0)) return;
+    await rm(path.join(downloadDirectory(), name), { force: true }).catch(() => undefined);
+  }));
+}
 
 function preferencesFile() { return path.join(app.getPath('userData'), 'update.json'); }
 function downloadDirectory() { return path.join(app.getPath('userData'), '..', 'updates'); }
@@ -82,6 +112,7 @@ export async function initUpdates(listener: (value: UpdateStatus) => void): Prom
       checkedAt: typeof saved.checkedAt === 'string' && !Number.isNaN(Date.parse(saved.checkedAt)) ? saved.checkedAt : undefined,
       lastResult: saved.lastResult === 'current' || saved.lastResult === 'available' ? saved.lastResult : undefined };
   } catch { preferences = { autoCheck: true }; }
+  await removeStaleInstallers();
   set({ state: preferences.checkedAt && preferences.lastResult === 'current' ? 'current' : 'idle' });
   return status;
 }
@@ -96,10 +127,11 @@ export async function setAutoCheck(value: unknown): Promise<UpdateStatus> {
   return status;
 }
 
-async function fetchChecked(url: string, accept: string): Promise<Response> {
+async function fetchChecked(url: string, accept: string,
+  signal: AbortSignal = AbortSignal.timeout(SMALL_REQUEST_TIMEOUT_MS)): Promise<Response> {
   if (!ALLOWED.some(prefix => url.startsWith(prefix))) throw new Error('更新地址无效。');
   const response = await updateSession().fetch(url, { headers: { Accept: accept, 'User-Agent': `LocalPinyinIME/${app.getVersion()}` },
-    signal: AbortSignal.timeout(20_000) });
+    signal });
   if (!response.ok) throw new Error(`更新服务器返回 ${response.status}。`);
   return response;
 }
@@ -160,11 +192,12 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
   set({ state: 'downloading', progress: 0, error: undefined });
   const directory = downloadDirectory();
   const partial = path.join(directory, installer.name + '.partial');
+  const watchdog = idleWatchdog();
   try {
     const expected = (await (await fetchChecked(target.checksum, 'application/octet-stream')).text()).trim().split(/\s+/)[0].toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error('校验文件格式不正确。');
     await mkdir(directory, { recursive: true });
-    const response = await fetchChecked(installer.url, 'application/octet-stream');
+    const response = await fetchChecked(installer.url, 'application/octet-stream', watchdog.signal);
     if (!response.body) throw new Error('下载没有内容。');
     const hash = createHash('sha256');
     const file = createWriteStream(partial);
@@ -173,6 +206,7 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
     try {
       for (;;) {
         const { done, value } = await reader.read();
+        watchdog.touch();
         if (done) break;
         received += value.byteLength;
         if (received > MAX_INSTALLER_BYTES) throw new Error('下载的文件过大。');
@@ -192,11 +226,19 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
     await rm(final, { force: true });
     await rename(partial, final);
     installerPath = final;
+    // An earlier download of another version is not needed any more.
+    for (const name of await readdir(directory).catch(() => [] as string[]))
+      if (name !== installer.name && /^LocalPinyinIME-\d+\.\d+\.\d+-x64\.exe$/.test(name))
+        await rm(path.join(directory, name), { force: true }).catch(() => undefined);
     set({ state: 'ready', progress: 1 });
   } catch (error) {
     await rm(partial, { force: true }).catch(() => undefined);
     installerPath = null;
-    set({ state: 'error', progress: undefined, error: error instanceof Error ? error.message : '下载失败，请重试。' });
+    const stalled = watchdog.signal.aborted;
+    set({ state: 'error', progress: undefined, error: stalled ? '下载中断：30 秒没有收到数据，请检查网络后重试。'
+      : error instanceof Error ? error.message : '下载失败，请重试。' });
+  } finally {
+    watchdog.stop();
   }
   return status;
 }

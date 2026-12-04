@@ -461,14 +461,32 @@ private:
         const std::filesystem::path directory = std::filesystem::path(temp) / L"LocalPinyinIME-Setup";
         std::error_code error;
         std::filesystem::create_directories(directory, error);
+        // Setups an earlier version left behind (its window was closed
+        // while setup still ran) are not needed any more.
+        for (const auto& entry : std::filesystem::directory_iterator(directory, error)) {
+            const auto name = entry.path().filename().wstring();
+            if (name.starts_with(L"LocalPinyinIME-") && name.ends_with(L"-setup.exe")) {
+                std::error_code ignored;
+                std::filesystem::remove(entry.path(), ignored);
+            }
+        }
         const auto file = directory / (std::wstring(L"LocalPinyinIME-") + LOCALPINYINIME_VERSION_NUMERIC_STRING + L"-setup.exe");
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out.write(static_cast<const char*>(data), size);
         if (!out) return false;
         out.close();
         *path = file.wstring();
+        setup_path_ = *path;
         log_path_ = (directory / L"install.log").wstring();
         return true;
+    }
+
+    // The unpacked setup (about 110 MB in %TEMP%) is needed only while it
+    // runs; a retry unpacks it again. The log stays for "查看安装日志".
+    void remove_unpacked_setup() {
+        if (setup_path_.empty()) return;
+        DeleteFileW(setup_path_.c_str());
+        setup_path_.clear();
     }
 
     void start_install() {
@@ -582,6 +600,7 @@ private:
                 GetExitCodeProcess(process_, &code);
                 CloseHandle(process_);
                 process_ = nullptr;
+                remove_unpacked_setup();
                 if (code != 0) {
                     // No log and nothing copied: setup never ran elevated, so
                     // the administrator prompt was declined or timed out.
@@ -710,6 +729,8 @@ private:
             case WM_DESTROY:
                 if (worker_.joinable()) worker_.join();
                 stop_scanner();
+                // Fails harmlessly while setup still runs.
+                if (!process_) remove_unpacked_setup();
                 PostQuitMessage(0);
                 return 0;
             default:
@@ -746,6 +767,7 @@ private:
     std::atomic<std::uint64_t> copied_bytes_{0};
     std::wstring failure_;
     std::wstring log_path_;
+    std::wstring setup_path_;
     std::wstring previous_version_;
     bool restart_failed_ = false;
     bool updating() const { return !previous_version_.empty(); }

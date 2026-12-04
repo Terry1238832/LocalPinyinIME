@@ -255,5 +255,21 @@ int main() {
 
     localpinyin::shift_toggle_on_key_down(tracker, 0x10, ctrl, true);
     REQUIRE_TRUE(!tracker.pending);
+
+    // CapsLock twice within the limit switches; once, slowly, or turned off
+    // it does not, and a switch starts the count over.
+    localpinyin::CapsDoubleTapTracker caps;
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 1000, true));
+    REQUIRE_TRUE(localpinyin::caps_double_tap_on_press(caps, 1000 + localpinyin::kCapsDoubleTapMs, true));
+    REQUIRE_TRUE(!caps.armed);
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 5000, true));
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 5001 + localpinyin::kCapsDoubleTapMs, true));
+    REQUIRE_TRUE(localpinyin::caps_double_tap_on_press(caps, 5100 + localpinyin::kCapsDoubleTapMs, true));
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 9000, false));
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 9100, false));
+    REQUIRE_TRUE(!caps.armed);
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 9200, true));
+    REQUIRE_TRUE(localpinyin::caps_double_tap_on_press(caps, 9300, true));
+    REQUIRE_TRUE(!localpinyin::caps_double_tap_on_press(caps, 9350, true));
     return 0;
 }

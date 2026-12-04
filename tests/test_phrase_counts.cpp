@@ -1,7 +1,9 @@
 #include "test_common.h"
 #include "../src/engine/phrase_counts.h"
 #include "../src/engine/pinyin_engine.h"
+#include "../src/engine/traditional_chars.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 
@@ -55,6 +57,51 @@ int main() {
     REQUIRE_EQ(engine.lookup(L"tlpl", L"").front().text, std::wstring(L"太离谱了"));
     // 吗 is far commoner than 么 in chat.
     REQUIRE_EQ(engine.lookup(L"nichilema", L"").front().text, std::wstring(L"你吃了吗"));
+
+    // Unwanted phrases (tools/phrase_filters.py) never lead short initials.
+    REQUIRE_EQ(engine.lookup(L"xhd", L"").front().text.find(L"胸"), std::wstring::npos);
+    REQUIRE_TRUE(engine.lookup(L"spz", L"").front().text != L"死胖子");
+
+    // Spelled syllables, then initials: a lone n or m is the next syllable's
+    // start, not 嗯 or 呒, and a few initials finish the sentence.
+    REQUIRE_EQ(engine.lookup(L"nihaom", L"").front().text, std::wstring(L"你好吗"));
+    REQUIRE_EQ(engine.lookup(L"nizaiganm", L"").front().text, std::wstring(L"你在干嘛"));
+    REQUIRE_EQ(engine.lookup(L"chifanlm", L"").front().text, std::wstring(L"吃饭了吗"));
+    REQUIRE_EQ(engine.lookup(L"zaigansm", L"").front().text, std::wstring(L"在干什么"));
+    REQUIRE_EQ(engine.lookup(L"wozaijiadn", L"").front().text, std::wstring(L"我在家等你"));
+    REQUIRE_EQ(engine.lookup(L"m", L"").front().text, std::wstring(L"呒"));
+    REQUIRE_EQ(engine.lookup(L"nin", L"").front().text, std::wstring(L"您"));
+
+    // Past the first nine: every character read shi, none listed twice, and
+    // the first syllable's characters after a sentence keep the rest typed.
+    const auto shi = engine.lookup(L"shi", L"");
+    const auto more_shi = engine.more_candidates(L"shi", shi);
+    REQUIRE_TRUE(shi.size() + more_shi.size() > localpinyin::kMaxCandidateCount + 30);
+    REQUIRE_TRUE(shi.size() + more_shi.size() <= localpinyin::kMaxListedCandidates);
+    for (const auto& item : more_shi) {
+        REQUIRE_EQ(item.consumed_pinyin, size_t{0});
+        REQUIRE_TRUE(std::none_of(shi.begin(), shi.end(), [&](const auto& shown) { return shown.text == item.text; }));
+    }
+    REQUIRE_TRUE(std::any_of(more_shi.begin(), more_shi.end(), [](const auto& item) { return item.text == L"噬"; }));
+    const auto ganma = engine.lookup(L"nizaiganma", L"");
+    const auto more_sentence = engine.more_candidates(L"nizaiganma", ganma);
+    const auto ni_character = std::find_if(more_sentence.begin(), more_sentence.end(), [](const auto& item) { return item.text == L"拟"; });
+    REQUIRE_TRUE(ni_character != more_sentence.end());
+    REQUIRE_EQ(ni_character->consumed_pinyin, size_t{2});
+    REQUIRE_TRUE(engine.more_candidates(L"v1+1", engine.lookup(L"v1+1", L"")).empty());
+
+    // Traditional-only characters are not on the first page; they are on the
+    // later ones, after every simplified character.
+    const auto me = engine.lookup(L"me", L"");
+    REQUIRE_TRUE(me.size() >= 2 && me.back().text == L"嘸" && me[me.size() - 2].text == L"麼");
+    for (const auto& [typed, traditional] : {std::pair{L"hou", L"後"}, {L"dui", L"對"}, {L"shuo", L"說"}}) {
+        const auto first_page = engine.lookup(typed, L"");
+        REQUIRE_TRUE(std::none_of(first_page.begin(), first_page.end(), [&](const auto& item) { return item.text == traditional; }));
+        const auto later = engine.more_candidates(typed, first_page);
+        const auto found = std::find_if(later.begin(), later.end(), [&](const auto& item) { return item.text == traditional; });
+        REQUIRE_TRUE(found != later.end());
+        REQUIRE_TRUE(std::all_of(found, later.end(), [](const auto& item) { return localpinyin::has_traditional_only_character(item.text); }));
+    }
 
     // Typed key by key, initials read the same as decoded from scratch.
     localpinyin::PinyinEngine typed(localpinyin::DictionaryLoadMode::Empty);

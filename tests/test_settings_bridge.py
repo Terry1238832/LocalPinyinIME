@@ -97,7 +97,7 @@ class SettingsBridgeContract(unittest.TestCase):
         }), encoding="utf-8")
         for theme, size, shift in (("dark", "7", "true"), ("system", "1", "false"), ("light", "4", "true")):
             expected = {"theme": theme, "textSize": int(size), "candidateStyle": "flow",
-                        "shiftToggleEnabled": shift == "true", "predictionEnabled": False, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7}
+                        "shiftToggleEnabled": shift == "true", "predictionEnabled": False, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7}
             self.assertEqual(self.call("save-settings", theme, size, shift), {"settings": expected})
             self.assertEqual(self.call("state")["settings"], expected)
             self.assertFalse(json.loads(settings.read_text(encoding="utf-8"))["candidateWindow"]["showKeyHints"])
@@ -113,11 +113,11 @@ class SettingsBridgeContract(unittest.TestCase):
             "inputMode": {"shiftToggleEnabled": False, "nextWordPrediction": True},
         }), encoding="utf-8")
         self.assertEqual(self.call("state")["settings"], {"theme": "dark", "textSize": 6, "candidateStyle": "flow",
-                                                          "shiftToggleEnabled": False, "predictionEnabled": True, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
+                                                          "shiftToggleEnabled": False, "predictionEnabled": True, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
         for style in ("rail", "type", "glass", "flow"):
             saved = self.call("save-settings", "dark", "6", "false", "true", style)["settings"]
             self.assertEqual(saved, {"theme": "dark", "textSize": 6, "candidateStyle": style,
-                                     "shiftToggleEnabled": False, "predictionEnabled": True, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
+                                     "shiftToggleEnabled": False, "predictionEnabled": True, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
             self.assertEqual(self.call("state")["settings"], saved)
             stored = json.loads(settings.read_text(encoding="utf-8"))["candidateWindow"]
             self.assertEqual(stored["style"], style)
@@ -250,6 +250,13 @@ class SettingsBridgeContract(unittest.TestCase):
         self.call("save-settings", "light", "4", "false", "true", "flow", "tabTranslate=yes", success=False)
         self.assertEqual(settings.read_bytes(), before)
         self.call("save-settings", "light", "4", "false", "false", "flow", "tabTranslate=false")
+        # CapsLock twice (1.14) switches until turned off, and saves on its own.
+        self.assertEqual(self.call("state")["settings"]["capsDoubleToggle"], True)
+        saved = self.call("save-settings", "light", "4", "false", "false", "flow", "capsDoubleToggle=false")["settings"]
+        self.assertEqual(saved["capsDoubleToggle"], False)
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["inputMode"]["capsDoubleToggle"], False)
+        self.call("save-settings", "light", "4", "false", "false", "flow", "capsDoubleToggle=maybe", success=False)
+        self.call("save-settings", "light", "4", "false", "false", "flow", "capsDoubleToggle=true")
         # 本地英文's corrections (0.21) are on until turned off.
         self.assertEqual(self.call("state")["settings"]["englishAutocorrect"], True)
         saved = self.call("save-settings", "light", "4", "false", "false", "flow", "englishAutocorrect=false")["settings"]
@@ -380,7 +387,7 @@ class SettingsBridgeContract(unittest.TestCase):
         self.assertEqual(self.call("state")["learning"], {"count": 0, "capacity": 2048})
         self.assertEqual(self.call("user-list"), personal)
         self.assertEqual(self.call("state")["settings"], {"theme": "dark", "textSize": 5, "candidateStyle": "flow",
-                                                          "shiftToggleEnabled": True, "predictionEnabled": False, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
+                                                          "shiftToggleEnabled": True, "predictionEnabled": False, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
         self.assertEqual(self.call("clear-learning"), {"cleared": True})
 
     def test_valid_runtime_status_is_reported_and_not_rewritten(self) -> None:

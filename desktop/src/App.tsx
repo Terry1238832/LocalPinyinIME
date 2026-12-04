@@ -178,6 +178,8 @@ export default function App() {
       themeCommand('system', '主题跟随系统', 'monitor', 'gensui xitong theme system 主题'),
       { id: 'toggle-shift', group: '设置', icon: 'switch', title: `${settings.shiftToggleEnabled ? '关闭' : '开启'}“按 Shift 切换中英文”`,
         keywords: 'shift qiehuan zhongyingwen 切换', run: () => void saveSettings({ ...settings, shiftToggleEnabled: !settings.shiftToggleEnabled }) },
+      { id: 'toggle-caps', group: '设置', icon: 'switch', title: `${settings.capsDoubleToggle ? '关闭' : '开启'}“连按两下 CapsLock 切换中英文”`,
+        keywords: 'capslock daxie qiehuan zhongyingwen 切换 大写', run: () => void saveSettings({ ...settings, capsDoubleToggle: !settings.capsDoubleToggle }) },
       { id: 'toggle-prediction', group: '设置', icon: 'spark', title: `${settings.predictionEnabled ? '关闭' : '开启'}“联想下一个词”`,
         keywords: 'lianxiang prediction 联想', run: () => void saveSettings({ ...settings, predictionEnabled: !settings.predictionEnabled }) },
       { id: 'toggle-translate', group: '设置', icon: 'spark', title: `${settings.tabTranslate ? '关闭' : '开启'}“Tab 键翻译成英文”`,

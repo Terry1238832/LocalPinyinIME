@@ -916,6 +916,7 @@ void TextService::restore_caps_after_switch() {
     keys[0].type = keys[1].type = INPUT_KEYBOARD;
     keys[0].ki.wVk = keys[1].ki.wVk = VK_CAPITAL;
     keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    caps_synthetic_tick_ = GetTickCount64();
     SendInput(2, keys, sizeof(INPUT));
 }
 
@@ -1287,6 +1288,14 @@ HRESULT TextService::test_key_down(ITfContext* context, WPARAM wparam, BOOL* eat
     }
     ctrl_space_key_down_.accepted_by_test_key_down = false;
     if (key == VK_CAPITAL && tool_panel_caps_down(context, modifiers, false, eaten)) return S_OK;
+    // CapsLock twice switches Chinese and English; the key itself still
+    // reaches the application, so its light and letter case work as usual.
+    if (key == VK_CAPITAL) {
+        if (note_caps_press(context, modifiers)) return S_OK;
+    } else {
+        caps_double_tap_ = CapsDoubleTapTracker{};
+        caps_press_seen_ = false;
+    }
     if (tool_panel_open() && !is_modifier_key(key)) {
         if (ToolPanel::takes_key(key, modifiers.ctrl, modifiers.alt)) {
             *eaten = TRUE;
@@ -1343,6 +1352,11 @@ HRESULT TextService::test_key_down(ITfContext* context, WPARAM wparam, BOOL* eat
         return S_OK;
     }
     if (mode_ == InputMode::English || should_pass_through(wparam)) {
+        return S_OK;
+    }
+    // A password box gets every key as typed: nothing is composed, corrected,
+    // shown or learned there.
+    if (composing_.empty() && !is_modifier_key(key) && composition_.password_field(context, client_id_)) {
         return S_OK;
     }
     if (mode_ == InputMode::Assisted) {
@@ -1437,6 +1451,13 @@ HRESULT TextService::handle_key_down(ITfContext* context, WPARAM wparam, BOOL* e
     const bool shift_enabled = shift_toggle_enabled();
     const unsigned long key = static_cast<unsigned long>(wparam);
     if (key == VK_CAPITAL && tool_panel_caps_down(context, modifiers, true, eaten)) return S_OK;
+    // Documents that skip the key test (RichEdit) bring CapsLock here.
+    if (key == VK_CAPITAL) {
+        if (note_caps_press(context, modifiers)) return S_OK;
+    } else {
+        caps_double_tap_ = CapsDoubleTapTracker{};
+        caps_press_seen_ = false;
+    }
     if (tool_panel_open() && !is_modifier_key(key)) {
         // Shift+Tab is not a Shift tap: no switch to English on release.
         shift_toggle_on_key_down(shift_toggle_, key, modifiers, shift_enabled);
@@ -1543,6 +1564,11 @@ HRESULT TextService::handle_key_down(ITfContext* context, WPARAM wparam, BOOL* e
     if (mode_ == InputMode::English || should_pass_through(wparam)) {
         return S_OK;
     }
+    // A password box gets every key as typed: nothing is composed, corrected,
+    // shown or learned there.
+    if (composing_.empty() && !is_modifier_key(key) && composition_.password_field(context, client_id_)) {
+        return S_OK;
+    }
     if (mode_ == InputMode::Assisted) {
         if (english_assist_active()) handle_english_key(context, wparam, eaten);
         return S_OK;
@@ -1558,7 +1584,10 @@ HRESULT TextService::OnTestKeyUp(ITfContext*, WPARAM wparam, LPARAM, BOOL* eaten
     if (wparam == tested_key_) tested_key_ = 0;
     if (static_cast<unsigned long>(wparam) == noted_key_) noted_key_ = 0;
     if (wparam == VK_TAB && pass_next_tab_ && !tab_tap_.pending) pass_next_tab_ = false;
-    if (wparam == VK_CAPITAL) tool_panel_caps_up();
+    if (wparam == VK_CAPITAL) {
+        tool_panel_caps_up();
+        caps_press_seen_ = false;
+    }
     *eaten = is_shift_key(static_cast<unsigned long>(wparam)) && shift_toggle_.pending ? TRUE : FALSE;
     return S_OK;
 }
@@ -1569,7 +1598,10 @@ HRESULT TextService::OnKeyUp(ITfContext* context, WPARAM wparam, LPARAM lparam, 
     }
     *eaten = FALSE;
     if (wparam == VK_TAB && pass_next_tab_ && !tab_tap_.pending) pass_next_tab_ = false;
-    if (wparam == VK_CAPITAL) tool_panel_caps_up();
+    if (wparam == VK_CAPITAL) {
+        tool_panel_caps_up();
+        caps_press_seen_ = false;
+    }
     const unsigned long key = static_cast<unsigned long>(wparam);
     if (key == noted_key_) noted_key_ = 0;
     ctrl_space_key_down_.accepted_by_test_key_down = false;
@@ -1713,6 +1745,24 @@ bool TextService::should_pass_through(WPARAM wparam) const {
 
 bool TextService::shift_toggle_enabled() const {
     return settings_store_.load_input_mode_options().shift_toggle_enabled;
+}
+
+bool TextService::note_caps_press(ITfContext* context, const ModifierKeyState& modifiers) {
+    if (caps_press_seen_ || key_repeat_) return false;
+    caps_press_seen_ = true;
+    const ULONGLONG now = GetTickCount64();
+    // A press this service sent to put CapsLock back is not the user's.
+    if (caps_synthetic_tick_ != 0 && now - caps_synthetic_tick_ <= 250) {
+        caps_synthetic_tick_ = 0;
+        caps_double_tap_ = CapsDoubleTapTracker{};
+        return false;
+    }
+    // Alt+CapsLock and Ctrl+CapsLock may switch 本地拼音 and 本地英文.
+    const bool plain = !modifiers.ctrl && !modifiers.alt && !modifiers.win && !modifiers.shift;
+    const bool enabled = plain && settings_store_.load_input_mode_options().caps_double_toggle;
+    if (!caps_double_tap_on_press(caps_double_tap_, now, enabled)) return false;
+    toggle_input_mode(context, L"caps_double_tap");
+    return true;
 }
 
 bool TextService::handle_ctrl_space_toggle(ITfContext* context, const wchar_t* reason) {
@@ -2036,6 +2086,10 @@ void TextService::refresh_candidates() {
         return;
     }
     candidates_ = engine_.lookup(composing_, preceding_committed_text_);
+    // Later pages: the rest of the words and characters for the input, so a
+    // rare homophone past the first nine can still be chosen.
+    auto more = engine_.more_candidates(composing_, candidates_);
+    candidates_.insert(candidates_.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
 }
 
 bool TextService::english_assist_active() const noexcept {
@@ -3349,6 +3403,7 @@ void TextService::tool_panel_caps_up() {
     keys[0].ki.wVk = keys[1].ki.wVk = VK_CAPITAL;
     keys[0].ki.wScan = keys[1].ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_CAPITAL, MAPVK_VK_TO_VSC));
     keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    caps_synthetic_tick_ = GetTickCount64();
     caps_restore_pending_ = SendInput(2, keys, sizeof(INPUT)) == 2 ? 1 : 0;
 }
 

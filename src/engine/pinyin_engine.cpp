@@ -3,6 +3,7 @@
 #include "double_pinyin.h"
 #include "input_tools.h"
 #include "pinyin_spelling.h"
+#include "traditional_chars.h"
 #include "typo_correction.h"
 
 #include <algorithm>
@@ -115,6 +116,19 @@ struct ScoreWeights {
     double chat_phrase = 800.0;
     double chat_phrase_margin = 500.0;
     size_t chat_phrase_length = 4;
+    // Spelled syllables followed by a few initials (chifanlm, 吃饭了吗): the
+    // best readings of the spelled part, each continued by the initials read
+    // as a short sentence, at this cost against a fully spelled reading.
+    bool tail_initials = true;
+    size_t tail_initials_shortest = 1;
+    size_t tail_initials_longest = 4;
+    bool tail_initials_reach = true;
+    bool tail_initials_back = false;
+    size_t tail_initials_paths = 5;
+    size_t tail_initials_readings = 6;
+    int tail_initials_penalty = 600;
+    // Traditional-only characters rank after every simplified candidate.
+    bool demote_traditional = true;
 };
 
 // Fixed in the IME; the evaluation tool may replace them to calibrate on the
@@ -288,6 +302,28 @@ struct DecodeReuse {
     size_t stable = 0;
 };
 
+// Traditional-only characters (說, 後, 麼) come from the standard layer with
+// high single-character weights. They rank after every simplified candidate,
+// so they never take a first-page slot from one, and stay on later pages.
+// A candidate the user has chosen before keeps its place.
+bool demoted_traditional(const Candidate& candidate) {
+    return candidate.user_frequency <= 0 && !candidate.is_user_lexicon_entry &&
+           has_traditional_only_character(candidate.text);
+}
+
+void demote_traditional(std::vector<Candidate>& candidates) {
+    if (!weights().demote_traditional) return;
+    std::stable_partition(candidates.begin(), candidates.end(), [](const Candidate& candidate) {
+        return !demoted_traditional(candidate);
+    });
+}
+
+// The readings of interjections without a vowel: n, ng (嗯), m (呒), hm, hng.
+bool interjection_key(const std::wstring& key) {
+    return !key.empty() && key.size() <= 3 &&
+           std::all_of(key.begin(), key.end(), [](wchar_t letter) { return letter == L'n' || letter == L'm' || letter == L'g' || letter == L'h'; });
+}
+
 std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const CandidateRanker& ranker,
                                            const UserLearning& learning, const ContextModel& context,
                                            const ParsedInput& input, const std::wstring& preceding,
@@ -326,6 +362,9 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
         std::vector<std::pair<std::wstring, size_t>> parts;
         for (auto& key : dictionary.matching_pinyins_at(pinyin, offset)) {
             const size_t length = key.size();
+            // 嗯 (n, ng) and 呒 (m) only when typed alone: inside a sentence a
+            // lone n or m is the start of the next syllable (nihaom, 你好吗).
+            if (interjection_key(key) && (offset != 0 || length != pinyin.size())) continue;
             parts.emplace_back(std::move(key), length);
         }
         // Learned phrases (造词) whose pinyin is not a dictionary key.
@@ -441,14 +480,19 @@ bool all_han(const std::wstring& text) {
 std::vector<std::vector<SegmentPath>> decode_initials(const Dictionary& dictionary, const ContextModel& context, const std::wstring& input,
                                                       const std::wstring& preceding, const DecodeOptions& options,
                                                       const std::function<const std::vector<Candidate>&(const std::wstring&)>& characters,
-                                                      const DecodeReuse& reuse = {}) {
+                                                      const DecodeReuse& reuse = {}, const std::vector<SegmentPath>* start = nullptr) {
     std::vector<std::vector<SegmentPath>> dp(input.size() + 1);
     // The positions an earlier input shares are final; only what ends after
     // them is new (the last one scored its words as ending the input).
     const size_t stable = reuse.lattice ? std::min(reuse.stable, input.size()) : 0;
     for (size_t position = 0; position <= stable && reuse.lattice && position < reuse.lattice->size(); ++position) dp[position] = (*reuse.lattice)[position];
-    if (stable == 0) dp[0].assign(1, SegmentPath{});
-    if (options.words && stable == 0) {
+    // `start`: readings of spelled syllables the initials continue (chifan
+    // before lm), each with its own score and last word.
+    if (stable == 0) {
+        if (start && !start->empty()) dp[0] = *start;
+        else dp[0].assign(1, SegmentPath{});
+    }
+    if (options.words && stable == 0 && !(start && !start->empty())) {
         auto& start = dp[0].back();
         start.last_word = options.words->previous_word(preceding);
         if (!start.last_word.empty())
@@ -890,6 +934,15 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"iwords") next.initials_words = static_cast<size_t>(value);
         else if (key == L"pmargin") next.chat_phrase_margin = value;
         else if (key == L"plen") next.chat_phrase_length = static_cast<size_t>(value);
+        else if (key == L"tail") next.tail_initials = value != 0.0;
+        else if (key == L"tlen") next.tail_initials_longest = static_cast<size_t>(value);
+        else if (key == L"tmin") next.tail_initials_shortest = static_cast<size_t>(value);
+        else if (key == L"tpaths") next.tail_initials_paths = static_cast<size_t>(value);
+        else if (key == L"treach") next.tail_initials_reach = value != 0.0;
+        else if (key == L"tback") next.tail_initials_back = value != 0.0;
+        else if (key == L"treads") next.tail_initials_readings = static_cast<size_t>(value);
+        else if (key == L"tpen") next.tail_initials_penalty = static_cast<int>(value);
+        else if (key == L"trad") next.demote_traditional = value != 0;
         else return false;
         if (comma == std::wstring::npos) break;
         start = comma + 1;
@@ -957,6 +1010,49 @@ std::vector<Candidate> PinyinEngine::lookup(const std::wstring& typed, const std
     place_phrases(normalize_input(conversion.pinyin), candidates);
     place_emoji(normalize_input(conversion.pinyin), candidates);
     return candidates;
+}
+
+std::vector<Candidate> PinyinEngine::more_candidates(const std::wstring& typed, const std::vector<Candidate>& shown) const {
+    std::vector<Candidate> more;
+    if (typed.empty() || shown.size() >= kMaxListedCandidates || is_tool_input(typed)) return more;
+    // Double pinyin: the converted syllables, with typed positions mapped back.
+    std::wstring pinyin = typed;
+    std::vector<size_t> raw_end;
+    if (options_.double_pinyin != DoublePinyinScheme::None) {
+        auto conversion = convert_double_pinyin(typed, options_.double_pinyin);
+        pinyin = std::move(conversion.pinyin);
+        raw_end = std::move(conversion.raw_end);
+    }
+    const auto parsed = parse_input(pinyin);
+    const auto& normalized = parsed.pinyin;
+    if (normalized.empty() || normalized.size() > kMaxInputLength) return more;
+    std::unordered_set<std::wstring> listed;
+    for (const auto& item : shown) listed.insert(item.text);
+    const size_t room = kMaxListedCandidates - shown.size();
+    const auto add = [&](const std::wstring& key, size_t consumed) {
+        std::vector<size_t> boundaries;
+        for (size_t boundary : parsed.boundaries) if (boundary < key.size()) boundaries.push_back(boundary);
+        for (auto& word : ranker_.rank(key, words_for(key), &learning_)) {
+            if (more.size() >= room) return;
+            if (!dictionary_.reading_matches_boundaries(key, word.text, boundaries) || !listed.insert(word.text).second) continue;
+            word.consumed_pinyin = consumed;
+            more.push_back(std::move(word));
+        }
+    };
+    add(normalized, 0);
+    // The first word's readings, longest first: nizaiganma lists 你在, then
+    // every character read ni.
+    auto keys = dictionary_.matching_pinyins_at(normalized, 0);
+    std::stable_sort(keys.begin(), keys.end(), [](const auto& left, const auto& right) { return left.size() > right.size(); });
+    for (const auto& key : keys) {
+        if (more.size() >= room) break;
+        if (key.size() >= normalized.size() || interjection_key(key)) continue;
+        size_t consumed = raw_prefix_end(parsed, pinyin, key.size());
+        if (!raw_end.empty()) consumed = raw_end[std::min(consumed, raw_end.size() - 1)];
+        add(key, consumed);
+    }
+    demote_traditional(more);
+    return more;
 }
 
 struct PinyinEngine::DecodeCache {
@@ -1067,6 +1163,31 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
          dp.back().empty() && offset < normalized.size(); ++offset) {
         if (dp[offset].empty()) continue;
         const auto suffix = normalized.substr(offset);
+        // Spelled syllables, then initials (chifanlm, 吃饭了吗; zaigansm, 在干
+        // 什么): the best readings so far continue with the initials read as
+        // a short sentence after them. Only after the furthest spelled point
+        // (zaigan, not zaiga + nsm), or one letter before it when that letter
+        // n, g or r may begin the next character instead (tanm: ta + nm, 他那
+        // 么): a split further back is a syllable still being typed, and
+        // decoding every one of them costs on each keystroke.
+        const bool tail_split = !weights().tail_initials_reach || offset == reach ||
+                                (weights().tail_initials_back && offset + 1 == reach && std::wstring_view(L"ngr").find(normalized[offset]) != std::wstring_view::npos);
+        if (weights().tail_initials && offset > 0 && tail_split && !mixed &&
+            suffix.size() >= weights().tail_initials_shortest &&
+            suffix.size() <= weights().tail_initials_longest &&
+            looks_like_initials(suffix)) {
+            // One pass from the best spelled readings: the decoder extends
+            // each of them and keeps the best sentences overall.
+            const std::vector<SegmentPath> starts(dp[offset].begin(),
+                dp[offset].begin() + static_cast<std::ptrdiff_t>(std::min(weights().tail_initials_paths, dp[offset].size())));
+            const auto tail = decode_initials(dictionary_, context_model_, suffix, context, decoding,
+                [this](const std::wstring& initial) -> const std::vector<Candidate>& { return characters_for_initial(initial); }, {}, &starts);
+            for (size_t reading = 0; reading < std::min(weights().tail_initials_readings, tail.back().size()); ++reading) {
+                auto joined = tail.back()[reading];
+                joined.score -= weights().tail_initials_penalty;
+                candidates.push_back(candidate_from_path(joined, context_model_));
+            }
+        }
         auto completions = ranker_.rank(suffix, dictionary_.lookup_completion(suffix, true), &learning_);
         completions.erase(std::remove_if(completions.begin(), completions.end(), [&](const auto& word) {
             return !can_compose_token(word, offset == 0);
@@ -1121,9 +1242,9 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
         }
     }
     const wchar_t before = !context.empty() && context.back() >= 0x3400 && context.back() <= 0x9FFF ? context.back() : 0;
-    auto ranked = deduplicate_and_limit(ranker_.rank(normalized, std::move(candidates), &learning_,
-                                                     before ? before : (context.empty() ? 0 : L' ')),
-                                        initials ? weights().initials_ranked : kMaxCandidateCount);
+    auto ordered = ranker_.rank(normalized, std::move(candidates), &learning_, before ? before : (context.empty() ? 0 : L' '));
+    demote_traditional(ordered);
+    auto ranked = deduplicate_and_limit(std::move(ordered), initials ? weights().initials_ranked : kMaxCandidateCount);
     if (!mixed && !ranked.empty()) {
         const auto exact = words_for(normalized);
         const bool first_is_word = std::any_of(exact.begin(), exact.end(), [&](const auto& word) { return word.text == ranked.front().text; });
@@ -1336,6 +1457,9 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
             ranked.insert(ranked.begin() + static_cast<std::ptrdiff_t>(std::min(slot, ranked.size())), *best);
         }
     }
+    // Words added back above (rescues, prefixes, corrections) go behind the
+    // simplified ones too.
+    demote_traditional(ranked);
     if (ranked.empty()) ranked.push_back(Candidate{normalized, kFallbackScore, 0});
     return ranked;
 }

@@ -26,7 +26,8 @@ let mutations: Promise<unknown> = Promise.resolve();
 const bridgePath = app.isPackaged ? path.join(path.dirname(process.execPath), 'LocalPinyinSettingsBridge.exe')
   : process.env.LOCALPINYINIME_BRIDGE_PATH || path.resolve(app.getAppPath(), '../.build/bin/LocalPinyinSettingsBridge.exe');
 // 记录: kept unlocked for a few minutes between uses (electron/vault.ts).
-const vault = new VaultSession(bridgeWithInput(bridgePath));
+const bridgeInput = bridgeWithInput(bridgePath);
+const vault = new VaultSession(bridgeInput);
 const iconPath = app.isPackaged ? path.join(path.dirname(process.execPath), 'icon.ico')
   : path.resolve(app.getAppPath(), '../assets/branding/icon/LocalPinyinIME.ico');
 function bridge<T>(command: string, args: string[] = []): Promise<T> {
@@ -122,6 +123,7 @@ function installHandlers() {
         typeof settings.digitPeriod !== 'boolean' || typeof settings.digitPunctuation !== 'boolean' ||
         typeof settings.letterPunctuation !== 'boolean' || typeof settings.codePunctuation !== 'boolean' ||
         typeof settings.tabTranslate !== 'boolean' || typeof settings.panelDoubleTab !== 'boolean' ||
+        typeof settings.capsDoubleToggle !== 'boolean' ||
         typeof settings.panelResident !== 'boolean' || typeof settings.emojiCandidates !== 'boolean' ||
         typeof settings.englishAutocorrect !== 'boolean' || typeof settings.englishSentence !== 'boolean' ||
         typeof settings.englishIme !== 'boolean' ||
@@ -146,6 +148,7 @@ function installHandlers() {
         `usageDomains=${scenes}`, `digitPeriod=${settings.digitPeriod}`, `digitPunctuation=${settings.digitPunctuation}`,
         `letterPunctuation=${settings.letterPunctuation}`, `codePunctuation=${settings.codePunctuation}`,
         `tabTranslate=${settings.tabTranslate}`, `panelDoubleTab=${settings.panelDoubleTab}`,
+        `capsDoubleToggle=${settings.capsDoubleToggle}`,
         `panelResident=${settings.panelResident}`, `emojiCandidates=${settings.emojiCandidates}`,
         `englishAutocorrect=${settings.englishAutocorrect}`, `englishSentence=${settings.englishSentence}`,
         `englishIme=${settings.englishIme}`, `imeSwitchKey=${settings.imeSwitchKey}`,
@@ -355,7 +358,7 @@ else {
     bootstrap = await initialState;
     latestSettings = bootstrap.settings;
     nativeTheme.themeSource = bootstrap.settings.theme;
-    panel = new Panel({ dataDirectory: dataDirectory(), userData: app.getPath('userData'), bridge,
+    panel = new Panel({ dataDirectory: dataDirectory(), userData: app.getPath('userData'), bridge, bridgeWithInput: bridgeInput,
       settings: currentSettings, preload: path.join(__dirname, 'panel-preload.cjs'), icon: iconPath, hidden,
       settingsOpen: () => !!window, openSettings: () => void openSettings(), quit: () => app.quit() });
     panel.resident = bootstrap.settings.panelResident;

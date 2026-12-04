@@ -514,6 +514,9 @@ int wmain(int argc, wchar_t** argv) {
             for (int i = 0; i < 9; ++i)
                 core << "ceshi\t这是用于单行分页完整上屏验证的很长候选文字" << i + 1 << "\t" << 9000 - i * 100 << "\n";
             core << "fenye\t分页\t9000\n";
+            // Fourteen characters read lu: the ones past the ninth are on later pages.
+            for (const auto* character : {"路", "陆", "录", "鹿", "露", "炉", "卢", "鲁", "芦", "庐", "颅", "卤", "虏", "麓"})
+                core << "lu\t" << character << "\t8000\n";
             // Pieces for building a phrase one pick at a time, each behind a
             // more common homophone.
             core << "liang\t两\t9000\nliang\t量\t8000\njia\t家\t9000\njia\t甲\t8000\n"
@@ -606,6 +609,27 @@ int wmain(int argc, wchar_t** argv) {
             const auto second_first = s.candidate(default_pages[1]);
             s.key(L'1');
             require(s.store->text == second_first, "page two digit one commits the full original model candidate");
+            s.store->host_replace(L"");
+
+            // Past the first nine: the rest of lu's characters are on later
+            // pages and a digit there types the one on that page.
+            for (const auto letter : std::wstring(L"LU")) s.key(letter);
+            {
+                ComPtr<ITfCandidateListUIElement> list;
+                check(s.adapter->current_element.As(&list), "long list");
+                UINT count = 0;
+                check(list->GetCount(&count), "long list count");
+                require(count == 14, "characters past the ninth are listed");
+                const auto pages = s.pages();
+                size_t page = 0;
+                while (page + 1 < pages.size() && pages[page] < 9) ++page;
+                require(pages[page] >= 9, "a page starts past the ninth candidate");
+                for (size_t step = 0; step < page; ++step) s.key(VK_RIGHT);
+                require(s.current_page() == page, "paged to the later page");
+                const auto later = s.candidate(pages[page] + 1);
+                s.key(L'2');
+                require(s.store->text == later, "a digit on a later page types that page's candidate");
+            }
             s.store->host_replace(L"");
             for (const auto letter : std::wstring(L"CESHI")) s.key(letter);
             s.key(VK_RIGHT);
@@ -901,8 +925,13 @@ int wmain(int argc, wchar_t** argv) {
             require(surrounding_reader.read_preceding_text(s.context.Get(), service_client, &actual_before) == S_FALSE && actual_before.empty(),
                 "password input scope blocks preceding text and clears stale value");
             require(s.store->plain_text_reads == private_reads, "password scope is checked before private plaintext is read");
-            for (const auto letter : std::wstring(L"NIHAO")) s.key(letter);
-            s.key(VK_SPACE);
+            // A password box gets its keys as typed: no pinyin, no candidates,
+            // no Chinese punctuation, nothing learned.
+            for (const auto letter : std::wstring(L"NIHAO")) s.key(letter, false);
+            require(s.store->text == L"此处有密码前文", "password field composes nothing");
+            s.key(L'1', false);
+            s.key(VK_OEM_PERIOD, false);
+            s.key(VK_SPACE, false);
             require(!s.adapter->current_element, "password field never exposes automatic predictions");
             s.key(VK_TAB, false);
             s.store->set_password(false);
@@ -1038,6 +1067,41 @@ int wmain(int argc, wchar_t** argv) {
             s.modifier_keys[VK_SHIFT] = true;
             s.key(VK_SHIFT);
             s.modifier_keys[VK_SHIFT] = false;
+            write_settings("{\"inputMode\":{\"panelDoubleTab\":false,\"nextWordPrediction\":true}}");
+
+            // CapsLock twice switches Chinese and English (on by default). The
+            // key itself is never taken. Once, with another key between the
+            // two presses, with a modifier, or turned off, it does not switch.
+            s.store->host_replace(L"");
+            s.key(VK_CAPITAL, false);
+            s.key(VK_CAPITAL, false);
+            s.key(L'A', false);
+            require(s.store->text.empty() && !s.adapter->current_element, "CapsLock twice switches to English");
+            s.key(VK_CAPITAL, false);
+            s.key(VK_CAPITAL, false);
+            s.key(L'N');
+            require(s.first_candidate().size() > 0, "CapsLock twice switches back to Chinese");
+            s.key(VK_ESCAPE);
+            s.key(VK_CAPITAL, false);
+            s.key(L'N');
+            s.key(VK_ESCAPE);
+            s.key(VK_CAPITAL, false);
+            s.key(VK_RIGHT, false);
+            s.key(VK_CAPITAL, false);
+            s.key(L'N');
+            s.key(VK_ESCAPE);
+            s.modifier_keys[VK_MENU] = true;
+            s.key(VK_CAPITAL, false);
+            s.key(VK_CAPITAL, false);
+            s.modifier_keys[VK_MENU] = false;
+            s.key(L'N');
+            s.key(VK_ESCAPE);
+            write_settings("{\"inputMode\":{\"panelDoubleTab\":false,\"nextWordPrediction\":true,\"capsDoubleToggle\":false}}");
+            s.key(VK_CAPITAL, false);
+            s.key(VK_CAPITAL, false);
+            s.key(L'N');
+            require(s.first_candidate().size() > 0, "CapsLock twice does nothing when turned off");
+            s.key(VK_ESCAPE);
             write_settings("{\"inputMode\":{\"panelDoubleTab\":false,\"nextWordPrediction\":true}}");
 
             s.store->host_replace(L"");

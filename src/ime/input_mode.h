@@ -18,6 +18,10 @@ enum class InputMode {
 
 struct InputModeOptions {
     bool shift_toggle_enabled = false;
+    // CapsLock pressed twice in quick succession switches between Chinese and
+    // English. CapsLock still works as usual: the two presses turn it on and
+    // off again, so the letter case ends where it was.
+    bool caps_double_toggle = true;
     // Next-word suggestions after a commit are opt-in. Context always ranks
     // the candidates of newly typed pinyin regardless of this option.
     bool prediction_enabled = false;
@@ -89,6 +93,32 @@ struct ShiftToggleTracker {
     bool pending = false;
     bool saw_other_key = false;
 };
+
+// CapsLock twice: the second press within the time limit, with no other key
+// between them, switches between Chinese and English.
+inline constexpr unsigned long long kCapsDoubleTapMs = 400;
+
+struct CapsDoubleTapTracker {
+    bool armed = false;
+    unsigned long long tick = 0;
+};
+
+// One CapsLock press (not a held key's repeat, no modifier). True when it is
+// the second of a double tap.
+[[nodiscard]] constexpr bool caps_double_tap_on_press(CapsDoubleTapTracker& tracker,
+                                                      unsigned long long now,
+                                                      bool enabled) noexcept {
+    if (!enabled) {
+        tracker = CapsDoubleTapTracker{};
+        return false;
+    }
+    if (tracker.armed && now >= tracker.tick && now - tracker.tick <= kCapsDoubleTapMs) {
+        tracker = CapsDoubleTapTracker{};
+        return true;
+    }
+    tracker = CapsDoubleTapTracker{true, now};
+    return false;
+}
 
 struct CtrlSpaceToggleTracker {
     bool pending_release = false;

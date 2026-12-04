@@ -31,6 +31,7 @@ struct CaretRectDiagnostics {
 class CompositionEditSession;
 class CompositionSurroundingTextEditSession;
 class CompositionReplaceEditSession;
+class CompositionPasswordEditSession;
 
 class CompositionManager {
 public:
@@ -47,6 +48,9 @@ public:
     HRESULT read_preceding_text(ITfContext* context, TfClientId client_id, std::wstring* text,
                                 ITfRange** caret = nullptr, ITfRange* expected_caret = nullptr,
                                 size_t max_units = 32);
+    // Whether the host marks the caret's text as a password (IS_PASSWORD or
+    // IS_NUMERIC_PASSWORD input scope). Reads no text.
+    bool password_field(ITfContext* context, TfClientId client_id);
     // Replaces the text right before the caret, if it is still `expected`
     // and nothing is selected or being typed; S_FALSE otherwise. The caret
     // ends after the replacement.
@@ -63,6 +67,7 @@ private:
     friend class CompositionCaretRectEditSession;
     friend class CompositionSurroundingTextEditSession;
     friend class CompositionReplaceEditSession;
+    friend class CompositionPasswordEditSession;
 
     HRESULT do_set_text(TfEditCookie cookie, ITfContext* context, ITfCompositionSink* sink, const std::wstring& text);
     HRESULT do_commit_text(TfEditCookie cookie, ITfContext* context, const std::wstring& text);
@@ -72,6 +77,7 @@ private:
                           CaretRectDiagnostics* diagnostics);
     HRESULT do_read_preceding_text(TfEditCookie cookie, ITfContext* context, std::wstring* text,
                                    ITfRange** caret, ITfRange* expected_caret, size_t max_units);
+    HRESULT do_read_password_field(TfEditCookie cookie, ITfContext* context, bool* password);
     HRESULT do_replace_preceding_text(TfEditCookie cookie, ITfContext* context, const std::wstring& expected,
                                       const std::wstring& replacement);
 

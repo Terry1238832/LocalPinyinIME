@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from build_context_lm import HAN_RUN  # noqa: E402
+from phrase_filters import unwanted  # noqa: E402
 from pypinyin import Style, lazy_pinyin  # noqa: E402
 
 COUNT_LENGTHS = 2, 10
@@ -46,9 +47,6 @@ INITIALS_LENGTHS = 2, 10
 INITIALS_MINIMUM = 10
 INITIALS_LONGEST_KEY = 12
 PHRASES_PER_KEY = 9
-# A phrase with one of these is never preferred or offered from these tables.
-UNWANTED = ("傻逼", "煞笔", "傻b", "妈的", "你妈", "尼玛", "泥马", "他妈", "特么", "草泥马", "贱人", "婊", "鸡巴", "屌", "屄", "操你", "日你", "滚蛋", "去死", "脑残", "智障",
-            "狗日", "王八蛋", "混蛋", "变态", "骚货", "约炮", "做爱", "睡你", "关你屁事", "放屁", "屁事", "傻叉", "二逼", "牛逼", "装逼", "逗逼", "苦逼", "傻子", "白痴")
 
 
 def key(text: str) -> int:
@@ -76,7 +74,7 @@ def main() -> int:
             for clause in HAN_RUN.findall(line):
                 if min(COUNT_LENGTHS[0], INITIALS_LENGTHS[0]) <= len(clause) <= max(COUNT_LENGTHS[1], INITIALS_LENGTHS[1]):
                     counts[clause] += 1
-    wanted = {phrase: count for phrase, count in counts.items() if count >= min(COUNT_MINIMUM, args.initials_minimum) and not any(word in phrase for word in UNWANTED)}
+    wanted = {phrase: count for phrase, count in counts.items() if count >= min(COUNT_MINIMUM, args.initials_minimum) and not unwanted(phrase)}
 
     kept: dict[int, int] = {}
     for phrase, count in wanted.items():

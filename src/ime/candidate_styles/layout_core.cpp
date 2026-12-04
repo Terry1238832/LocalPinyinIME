@@ -21,7 +21,8 @@ std::optional<Frame> Frame::begin(const CandidateLayoutInput& input) {
     Frame frame;
     frame.input_ = &input;
     frame.dpi_ = (std::max)(1, input.dpi);
-    frame.count_ = (std::min)(input.candidate_texts.size(), kMaxCandidates);
+    // Pages hold at most kMaxCandidates (digits 1-9); the list may run on.
+    frame.count_ = (std::min)(input.candidate_texts.size(), kMaxListedCandidates);
     frame.work_width_ = rect_width(input.work_area);
     frame.work_height_ = rect_height(input.work_area);
     if (!should_show_candidate_window(input.composition_text, frame.count_, false) ||

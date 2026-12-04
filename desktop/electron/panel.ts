@@ -15,6 +15,9 @@ export type PanelTarget = { ime: string; host: string; token: string; anchor: { 
   page: PanelPageId | null };
 
 export type Bridge = <T>(command: string, args?: string[]) => Promise<T>;
+// The bridge with a JSON request on stdin: what is typed never shows in the
+// process list.
+export type BridgeWithInput = <T>(command: string, args: string[], input?: unknown) => Promise<T>;
 
 const PANEL_WIDTH = 780;
 const PANEL_HEIGHT = 480;
@@ -129,7 +132,8 @@ export class Panel {
   private loaded = false;
 
   constructor(private readonly options: {
-    dataDirectory: string; userData: string; bridge: Bridge; settings: () => Promise<Settings>;
+    dataDirectory: string; userData: string; bridge: Bridge; bridgeWithInput: BridgeWithInput;
+    settings: () => Promise<Settings>;
     preload: string; icon: string; hidden: boolean; settingsOpen: () => boolean; openSettings: () => void; quit: () => void;
   }) {}
 
@@ -312,7 +316,7 @@ export class Panel {
       this.remember(list);
       // While the panel is still in front: Windows lets a process started by
       // the front one bring the application back; then the panel steps aside.
-      await this.options.bridge('panel-insert', [target.ime, target.host, target.token, insertion]);
+      await this.options.bridgeWithInput('panel-insert', [target.ime, target.host], { token: target.token, text: insertion });
       this.stepAside();
     });
     handle('paste', async (id) => {

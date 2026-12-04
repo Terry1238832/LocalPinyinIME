@@ -264,6 +264,10 @@ float ModernRenderer::text_runs(std::wstring_view value, const RECT& bounds, COL
 
 int ModernRenderer::measure_text(std::wstring_view value, float size, int weight, std::wstring_view family) {
     if (value.empty() || !initialize(false)) return 0;
+    std::tuple<int, int, std::wstring, std::wstring> key{static_cast<int>(std::lround(size * 10)), weight,
+                                                         std::wstring(family), std::wstring(value)};
+    const auto found = widths_.find(key);
+    if (found != widths_.end()) return found->second;
     IDWriteTextFormat* text_format = format(size, weight, family);
     if (!text_format) return 0;
     Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
@@ -271,7 +275,10 @@ int ModernRenderer::measure_text(std::wstring_view value, float size, int weight
         text_format, 100000, 100000, &layout))) return 0;
     DWRITE_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics))) return 0;
-    return static_cast<int>(std::ceil(metrics.widthIncludingTrailingWhitespace)) + 1;
+    const int width = static_cast<int>(std::ceil(metrics.widthIncludingTrailingWhitespace)) + 1;
+    if (widths_.size() >= 4096) widths_.clear();
+    widths_.emplace(std::move(key), width);
+    return width;
 }
 
 float ModernRenderer::baseline(float size, int weight, std::wstring_view family) {

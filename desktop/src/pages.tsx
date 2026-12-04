@@ -104,6 +104,11 @@ export function InputPage({ state, saving, saveSettings }: SettingsPageProps) {
         <Switch checked={settings.shiftToggleEnabled} disabled={saving} label="按 Shift 切换中英文"
           onChange={shiftToggleEnabled => void saveSettings({ ...settings, shiftToggleEnabled })} />
       </SettingRow>
+      <SettingRow title="连按两下 CapsLock 切换中英文" description="快速按两下 CapsLock 时切换；单按一下仍是大写锁定，按两下后大小写状态和原来一样。正在输入的字母会原样保留。"
+        demo={<KeyDemo before="hello" keys={['CapsLock', 'CapsLock']} modes={['中', '英']} />}>
+        <Switch checked={settings.capsDoubleToggle} disabled={saving} label="连按两下 CapsLock 切换中英文"
+          onChange={capsDoubleToggle => void saveSettings({ ...settings, capsDoubleToggle })} />
+      </SettingRow>
       <SettingRow title="Ctrl + Space 切换" description="随时可用，不受上面的选项影响。正在输入的字母会原样保留，不会消失。"
         demo={<KeyDemo before="hello" keys={['Ctrl', 'Space']} modes={['中', '英']} />}><SettingStatus>始终开启</SettingStatus></SettingRow>
     </SettingsGroup>

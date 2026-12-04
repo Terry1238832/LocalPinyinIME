@@ -246,6 +246,7 @@ std::string settings_json(const SettingsStore& store) {
            ",\"codePunctuation\":" + (input.code_punctuation ? "true" : "false") +
            ",\"tabTranslate\":" + (input.tab_translate ? "true" : "false") +
            ",\"panelDoubleTab\":" + (input.panel_double_tab ? "true" : "false") +
+           ",\"capsDoubleToggle\":" + (input.caps_double_toggle ? "true" : "false") +
            ",\"panelResident\":" + (input.panel_resident ? "true" : "false") +
            ",\"emojiCandidates\":" + (input.engine.emoji_candidates ? "true" : "false") +
            ",\"englishAutocorrect\":" + (input.english_autocorrect ? "true" : "false") +
@@ -628,7 +629,7 @@ std::string run(const std::vector<std::wstring>& args) {
             const auto key = args[index].substr(0, equals), value = args[index].substr(equals + 1);
             if (key == L"typoCorrection" || key == L"mixedEnglish" || key == L"digitPeriod" || key == L"digitPunctuation" ||
                 key == L"letterPunctuation" || key == L"codePunctuation" || key == L"tabTranslate" ||
-                key == L"panelDoubleTab" || key == L"panelResident" || key == L"emojiCandidates" ||
+                key == L"panelDoubleTab" || key == L"capsDoubleToggle" || key == L"panelResident" || key == L"emojiCandidates" ||
                 key == L"englishAutocorrect" || key == L"englishSentence" || key == L"englishIme")
                 require(value == L"true" || value == L"false", L"开关选项必须是 true 或 false。");
             else if (key == L"imeSwitchKey")
@@ -671,6 +672,7 @@ std::string run(const std::vector<std::wstring>& args) {
             else if (key == L"codePunctuation") input.code_punctuation = value == L"true";
             else if (key == L"tabTranslate") input.tab_translate = value == L"true";
             else if (key == L"panelDoubleTab") input.panel_double_tab = value == L"true";
+            else if (key == L"capsDoubleToggle") input.caps_double_toggle = value == L"true";
             else if (key == L"panelResident") input.panel_resident = value == L"true";
             else if (key == L"emojiCandidates") input.engine.emoji_candidates = value == L"true";
             else if (key == L"englishAutocorrect") input.english_autocorrect = value == L"true";
@@ -1029,13 +1031,18 @@ std::string run(const std::vector<std::wstring>& args) {
         return "{\"replaced\":true}";
     }
     if (command == L"panel-insert") {
-        // panel-insert <input method window> <application window> <token> <text>
-        require_count(args, 5);
-        require(!args[4].empty() && args[4].size() <= 4096, L"内容过长。");
+        // panel-insert <input method window> <application window>, with
+        // {"token","text"} on stdin so the text never shows in the process list.
+        require_count(args, 3);
+        const auto request = read_request();
+        const std::wstring token = request.text(L"token");
+        const std::wstring text = request.text(L"text");
+        require(!token.empty() && token.find(L'\n') == std::wstring::npos, L"参数无效。");
+        require(!text.empty() && text.size() <= 4096, L"内容过长。");
         const HWND ime = window_argument(args[1]);
         require(IsWindow(ime) != FALSE, L"原来的输入框已经关闭。");
         return_to(window_argument(args[2]));
-        const std::wstring payload = args[3] + L"\n" + args[4];
+        const std::wstring payload = token + L"\n" + text;
         COPYDATASTRUCT data{kPanelInsertMessage, static_cast<DWORD>((payload.size() + 1) * sizeof(wchar_t)),
                             const_cast<wchar_t*>(payload.c_str())};
         DWORD_PTR accepted = 0;

@@ -194,6 +194,9 @@ private:
     void forget_committed_text() noexcept;
     [[nodiscard]] std::wstring recent_committed_text(ITfContext* context) const;
     bool shift_toggle_enabled() const;
+    // A CapsLock press seen by the key test or the key-down (once per press).
+    // True when it completed a double tap and switched the mode.
+    bool note_caps_press(ITfContext* context, const ModifierKeyState& modifiers);
     HRESULT toggle_input_mode(ITfContext* context, const wchar_t* reason);
     HRESULT toggle_input_mode_from_language_bar(const wchar_t* reason);
     HRESULT open_settings_from_language_bar(const wchar_t* source);
@@ -330,6 +333,12 @@ private:
     CtrlSpaceKeyDownState ctrl_space_key_down_;
     unsigned long long runtime_status_sequence_ = 0;
     ShiftToggleTracker shift_toggle_;
+    CapsDoubleTapTracker caps_double_tap_;
+    // The CapsLock press being held was already counted (the key test and
+    // the key-down may both see it); cleared by its release or another key.
+    bool caps_press_seen_ = false;
+    // When this service last pressed CapsLock itself to put its state back.
+    ULONGLONG caps_synthetic_tick_ = 0;
     KeyStateReader key_state_reader_ = nullptr;
     void* key_state_reader_context_ = nullptr;
     std::wstring composing_;

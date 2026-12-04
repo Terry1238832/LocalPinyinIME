@@ -14,7 +14,9 @@
 
 namespace localpinyin::candidate_layout {
 
+// The most candidates on one page (digits 1-9), and in the whole list.
 inline constexpr size_t kMaxCandidates = 9;
+inline constexpr size_t kMaxListedCandidates = 99;
 inline constexpr int kShadowMarginDip = 16;
 
 int rect_width(const RECT& rect) noexcept;
