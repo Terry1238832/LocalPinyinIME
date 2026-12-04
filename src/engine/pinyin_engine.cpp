@@ -129,6 +129,15 @@ struct ScoreWeights {
     size_t tail_initials_paths = 5;
     size_t tail_initials_readings = 6;
     int tail_initials_penalty = 600;
+    // Letters after a spelled reading are a slip to correct, not initials,
+    // when one slip costing at most tail_slip_word makes the input a lexicon
+    // word at least tail_slip_frequency common: xiagn is 想, not 下给你.
+    // tail_slip_reading (off) also counts spelled syllables from six letters;
+    // it took most two-letter initials (mixed2 dialogue 51.71% -> 28.75%).
+    // 0 turns a check off.
+    int tail_slip_word = 600;
+    int tail_slip_frequency = 8000;
+    int tail_slip_reading = 0;
     // Traditional-only characters rank after every simplified candidate.
     bool demote_traditional = true;
 };
@@ -713,6 +722,25 @@ int top_frequency(const std::vector<Candidate>& words) {
     return best;
 }
 
+// Whether the letters after the furthest spelled point are a slip rather
+// than initials: one cheap slip at or just before that point makes the whole
+// input a lexicon word (xiagn, 想; zehn, 真) or spelled syllables. Dropping
+// the last letters or adding one after them (nihaom: nihao, nihaoma) is what
+// typing initials looks like, so those do not count.
+bool tail_is_slip(const Dictionary& dictionary, const std::wstring& input, size_t reach) {
+    const int limit = std::max(weights().tail_slip_word, weights().tail_slip_reading);
+    if (limit <= 0) return false;
+    for (const auto& correction : spelling_corrections_near(input, reach > 3 ? reach - 3 : 0, input.size(), false)) {
+        if (correction.cost > limit) break;
+        const auto& pinyin = correction.pinyin;
+        if (input.starts_with(pinyin) || pinyin.starts_with(input)) continue;
+        if (correction.cost <= weights().tail_slip_word && dictionary.has_key(pinyin) &&
+            (weights().tail_slip_frequency <= 0 || top_frequency(dictionary.lookup(pinyin)) >= weights().tail_slip_frequency)) return true;
+        if (correction.cost <= weights().tail_slip_reading && input.size() >= 6 && EnglishTerms::reads_as_pinyin(pinyin)) return true;
+    }
+    return false;
+}
+
 std::vector<Candidate> deduplicate_and_limit(std::vector<Candidate> ranked, size_t limit = kMaxCandidateCount) {
     std::vector<Candidate> result;
     std::unordered_set<std::wstring> seen;
@@ -988,6 +1016,9 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"vslip") next.vowel_initials_slip = static_cast<int>(value);
         else if (key == L"treads") next.tail_initials_readings = static_cast<size_t>(value);
         else if (key == L"tpen") next.tail_initials_penalty = static_cast<int>(value);
+        else if (key == L"tslip") next.tail_slip_word = static_cast<int>(value);
+        else if (key == L"tslipr") next.tail_slip_reading = static_cast<int>(value);
+        else if (key == L"tslipf") next.tail_slip_frequency = static_cast<int>(value);
         else if (key == L"trad") next.demote_traditional = value != 0;
         else return false;
         if (comma == std::wstring::npos) break;
@@ -1222,13 +1253,16 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
         // (zaigan, not zaiga + nsm), or one letter before it when that letter
         // n, g or r may begin the next character instead (tanm: ta + nm, 他那
         // 么): a split further back is a syllable still being typed, and
-        // decoding every one of them costs on each keystroke.
+        // decoding every one of them costs on each keystroke. Not when one
+        // slip makes the whole input a common word (xiagn, 想): that is left
+        // to typing correction, as before initials were read here.
         const bool tail_split = !weights().tail_initials_reach || offset == reach ||
                                 (weights().tail_initials_back && offset + 1 == reach && std::wstring_view(L"ngr").find(normalized[offset]) != std::wstring_view::npos);
         if (weights().tail_initials && offset > 0 && tail_split && !mixed &&
             suffix.size() >= weights().tail_initials_shortest &&
             suffix.size() <= weights().tail_initials_longest &&
-            looks_like_initials(suffix)) {
+            looks_like_initials(suffix) &&
+            !(options.typo_correction && tail_is_slip(dictionary_, normalized, reach))) {
             // One pass from the best spelled readings: the decoder extends
             // each of them and keeps the best sentences overall.
             const std::vector<SegmentPath> starts(dp[offset].begin(),

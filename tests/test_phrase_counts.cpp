@@ -71,6 +71,11 @@ int main() {
     REQUIRE_EQ(engine.lookup(L"wozaijiadn", L"").front().text, std::wstring(L"我在家等你"));
     REQUIRE_EQ(engine.lookup(L"m", L"").front().text, std::wstring(L"呒"));
     REQUIRE_EQ(engine.lookup(L"nin", L"").front().text, std::wstring(L"您"));
+    // One slip that spells a common word is corrected, not read as initials:
+    // xiagn is 想 (xiang), not 下给你; dropping or adding a last letter is
+    // what initials look like, so nihaom stays 你好吗.
+    REQUIRE_EQ(engine.lookup(L"xiagn", L"").front().text, std::wstring(L"想"));
+    REQUIRE_EQ(engine.lookup(L"yidign", L"").front().text, std::wstring(L"一定"));
 
     // Initials with a character that has no initial: a, e and o stand for
     // 啊, 饿 and the like. A slip in a spelled word, or a syllable still being
