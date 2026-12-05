@@ -14,6 +14,11 @@ Sources (see resources/dictionary/authoring/context_lm_sources.json):
     MIT); all of it trains the word and neural models, every 4th line the
     character model. Whole dialogues are held out, and its evaluation cases
     stay out of the repository because they are other people's posts.
+  * LCCC-large (the same project's 12.0M dialogues from Weibo, Tieba, Douban,
+    subtitles and other chat), with --lccc-large: the chat phrase resources
+    (tools/build_phrase_counts.py) are counted from it, and the chat
+    evaluation sets come from its held-out dialogues instead. --chat-only
+    skips every other source.
 
 Every line is converted to simplified Chinese. One line in forty (chosen by a
 hash of its text) is held out of training; held-out Tatoeba and Common Voice
@@ -25,12 +30,13 @@ Authoring-time requirements: opencc and pyarrow, plus pypinyin and jieba for --w
 
   python tools/fetch_context_corpus.py --work <dir> [--write-eval tests/data]
                                         [--write-dialogue-eval tests/data]
-                                        [--write-chat-eval <dir>]
+                                        [--write-chat-eval <dir>] [--lccc-large] [--chat-only]
 """
 from __future__ import annotations
 
 import argparse
 import bz2
+import contextlib
 import gzip
 import hashlib
 import io
@@ -109,6 +115,11 @@ LCCC_DOWNLOADS = {
         "https://huggingface.co/datasets/silver/lccc/resolve/5bd582fa28cd7143f2f9c852e08e23089d677c44/lccc_base_train.jsonl.gz",
         "2162e0ed923fba62329cabf7e1493fbe59248afc94a62508e4abdea61e624627"),
 }
+LCCC_LARGE_DOWNLOADS = {
+    "lccc_large.jsonl.gz": (
+        "https://huggingface.co/datasets/silver/lccc/resolve/5bd582fa28cd7143f2f9c852e08e23089d677c44/lccc_large.jsonl.gz",
+        "0eaf3b39e1f54c414c3c75a8319f89c8a98b4bc6f91913b051a0b849e7d3326f"),
+}
 LCCC_CHARACTER_STRIDE = 4
 CHAT_EVAL_CASES = 6000
 # Gambling and adult spam, whose generated pages splice unrelated sentences.
@@ -166,7 +177,11 @@ def download(directory: Path, downloads: dict[str, tuple[str, str | None]] = DOW
         if not target.exists():
             print("download", url)
             urllib.request.urlretrieve(url, target)
-        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        hasher = hashlib.sha256()
+        with target.open("rb") as data:
+            for block in iter(lambda: data.read(1 << 24), b""):
+                hasher.update(block)
+        actual = hasher.hexdigest()
         if digest and actual != digest:
             print(f"warning: {name} sha256 {actual} differs from the recorded {digest}")
 
@@ -381,12 +396,12 @@ def fineweb_lines(paths: list[Path]) -> list[str]:
     return lines
 
 
-def write_lccc(path: Path, train: Path) -> list[str]:
-    """Writes lccc.txt and the character model's lccc_q.txt; returns the held-out lines."""
+def write_lccc(path: Path, train: Path, name: str = "lccc", sample_name: str | None = "lccc_q") -> list[str]:
+    """Writes <name>.txt and, for the character model, <sample_name>.txt; returns the held-out lines."""
     held, long_seen, written = [], set(), 0
     with gzip.open(path, "rt", encoding="utf-8") as source, \
-            (train / "lccc.txt").open("w", encoding="utf-8", newline="\n") as everything, \
-            (train / "lccc_q.txt").open("w", encoding="utf-8", newline="\n") as sample:
+            (train / f"{name}.txt").open("w", encoding="utf-8", newline="\n") as everything, \
+            ((train / f"{sample_name}.txt").open("w", encoding="utf-8", newline="\n") if sample_name else contextlib.nullcontext()) as sample:
         for row in source:
             # The text is word-segmented with spaces.
             dialogue = ["".join(utterance.split()) for utterance in json.loads(row)]
@@ -409,13 +424,13 @@ def write_lccc(path: Path, train: Path) -> list[str]:
                     continue
                 everything.write(line + "\n")
                 written += 1
-                if written % LCCC_CHARACTER_STRIDE == 0:
+                if sample and written % LCCC_CHARACTER_STRIDE == 0:
                     sample.write(line + "\n")
-    print("lccc", written, "training lines;", len(held), "held out")
+    print(name, written, "training lines;", len(held), "held out")
     return held
 
 
-def write_chat_eval(held: list[str], training: Path, directory: Path) -> None:
+def write_chat_eval(held: list[str], training: Path, directory: Path, label: str = "LCCC-base") -> None:
     """chat_natural: clauses as they occur, repeats included. chat_novel: clauses in no training text."""
     from pypinyin import Style, lazy_pinyin
 
@@ -432,7 +447,7 @@ def write_chat_eval(held: list[str], training: Path, directory: Path) -> None:
             syllables = lazy_pinyin(clause, style=Style.NORMAL, errors="ignore")
             if len(syllables) == len(clause) and all(s.isascii() and s.isalpha() for s in syllables):
                 rows.append(f"{''.join(syllables)}\t{clause}\t{name}:{index}")
-        (directory / f"{name}.tsv").write_text("# LCCC-base held-out dialogues; not for the repository\n# pinyin\texpected\tsource\n" +
+        (directory / f"{name}.tsv").write_text(f"# {label} held-out dialogues; not for the repository\n# pinyin\texpected\tsource\n" +
                                                "\n".join(rows) + "\n", encoding="utf-8", newline="\n")
         print(name, len(rows), "cases")
 
@@ -503,7 +518,24 @@ def main() -> int:
     parser.add_argument("--write-eval", type=Path, help="directory for heldout_*.tsv evaluation cases")
     parser.add_argument("--write-dialogue-eval", type=Path, help="directory for heldout_dialogue_*.tsv evaluation cases")
     parser.add_argument("--write-chat-eval", type=Path, help="directory for chat_*.tsv evaluation cases (not for the repository)")
+    parser.add_argument("--lccc-large", action="store_true", help="also LCCC-large, for the phrase resources and chat evaluation")
+    parser.add_argument("--chat-only", action="store_true", help="only the LCCC chat text")
     args = parser.parse_args()
+    chat = args.work / "chat"
+    train = args.work / "train"
+    train.mkdir(parents=True, exist_ok=True)
+    chat_held = []
+    if not (args.chat_only and args.lccc_large):
+        download(chat, LCCC_DOWNLOADS)
+        chat_held = write_lccc(chat / "lccc_base_train.jsonl.gz", train)
+    if args.lccc_large:
+        download(chat, LCCC_LARGE_DOWNLOADS)
+        chat_held = write_lccc(chat / "lccc_large.jsonl.gz", train, "lccc_large", None)
+    if args.write_chat_eval:
+        name, label = ("lccc_large", "LCCC-large") if args.lccc_large else ("lccc", "LCCC-base")
+        write_chat_eval(chat_held, train / f"{name}.txt", args.write_chat_eval, label)
+    if args.chat_only:
+        return 0
     downloads = args.work / "downloads"
     download(downloads)
     dialogue = args.work / "dialogue"
@@ -512,8 +544,6 @@ def main() -> int:
     download(web, FINEWEB_DOWNLOADS)
     for first, name in FINEWEB_TRAIN_SETS.items():
         download_row_groups(web, first, name)
-    chat = args.work / "chat"
-    download(chat, LCCC_DOWNLOADS)
     sources = {
         "tatoeba": tatoeba_lines(downloads / "cmn_sentences.tsv.bz2"),
         "cv": common_voice_lines(downloads),
@@ -524,8 +554,6 @@ def main() -> int:
         "fineweb_extra": fineweb_lines([web / FINEWEB_TRAIN_SETS[0]]),
         "fineweb_extra2": fineweb_lines([web / FINEWEB_TRAIN_SETS[8]]),
     }
-    train = args.work / "train"
-    train.mkdir(parents=True, exist_ok=True)
     held, training = {}, []
     for name, lines in sources.items():
         kept = [line for line in lines if not held_out(line)]
@@ -533,9 +561,6 @@ def main() -> int:
         training.extend(kept)
         (train / f"{name}.txt").write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
         print(name, len(kept), "training lines;", len(held[name]), "held out")
-    chat_held = write_lccc(chat / "lccc_base_train.jsonl.gz", train)
-    if args.write_chat_eval:
-        write_chat_eval(chat_held, train / "lccc.txt", args.write_chat_eval)
     if args.write_eval:
         write_eval({name: held[name] for name in ("tatoeba", "cv")}, args.write_eval)
     if args.write_dialogue_eval:

@@ -78,7 +78,7 @@
       "url": "https://huggingface.co/datasets/silver/lccc/resolve/5bd582fa28cd7143f2f9c852e08e23089d677c44/lccc_base_train.jsonl.gz",
       "sha256": "2162e0ed923fba62329cabf7e1493fbe59248afc94a62508e4abdea61e624627",
       "retrieved": "2026-10-30",
-      "license": "The Hugging Face copy is labelled MIT. The upstream project (https://github.com/thu-coai/CDial-GPT) names no licence for the data and says it aims to facilitate conversation-generation research; the underlying posts were crawled from Weibo.",
+      "license": "The Hugging Face copy is labelled MIT, and the upstream repository (https://github.com/thu-coai/CDial-GPT) carries an MIT LICENSE file, but its Chinese disclaimer says the LCCC data and pre-trained models are for research use only (仅限科研用途); the underlying posts were crawled from Weibo and other sites.",
       "attribution": "Wang, Ke, Zheng, Huang, Jiang, Zhu, Huang, A Large-Scale Chinese Short-Text Conversation Dataset, NLPCC 2020, arXiv:2008.03946",
       "weight": 1
     },
@@ -131,12 +131,21 @@
       "../phrase_zh.lm",
       "../phrase_initials_zh.tsv"
     ],
-    "content": "phrase_zh.lm: hashes and rounded counts of 2-10 character clauses of LCCC-base training text. phrase_initials_zh.tsv: the text of 2-10 character clauses seen at least 10 times, up to nine for each string of consonant initials.",
+    "content": "phrase_zh.lm: hashes and rounded counts of 2-10 character clauses of LCCC-base training text (phrase_zh.lm.metadata.json). phrase_initials_zh.tsv: the text of 2-10 character clauses of LCCC-large training text seen at least 10 times, up to nine for each string of initials (consonants, and a, e or o for a character without an initial; phrase_initials_zh.tsv.metadata.json).",
+    "source": {
+      "name": "LCCC-large real chat text (12.0M dialogues: Weibo, Tieba, Douban, subtitles, PTT, e-commerce and chatbot corpora, as collected by the LCCC authors)",
+      "url": "https://huggingface.co/datasets/silver/lccc/resolve/5bd582fa28cd7143f2f9c852e08e23089d677c44/lccc_large.jsonl.gz",
+      "sha256": "0eaf3b39e1f54c414c3c75a8319f89c8a98b4bc6f91913b051a0b849e7d3326f",
+      "retrieved": "2026-12-04",
+      "license": "As for LCCC-base above: labelled MIT on Hugging Face and MIT in the upstream repository, whose Chinese disclaimer says the data is for research use only (仅限科研用途).",
+      "attribution": "Wang, Ke, Zheng, Huang, Jiang, Zhu, Huang, A Large-Scale Chinese Short-Text Conversation Dataset, NLPCC 2020, arXiv:2008.03946"
+    },
     "authoring_script": "tools/build_phrase_counts.py",
     "processing": [
       "Clauses seen at least five times (counts) or ten times (initials); phrases with an unwanted word (tools/phrase_filters.py) are dropped. Evaluation sentences are not excluded: the counts come from the chat text, and the chat evaluation sets are held out by dialogue.",
-      "1.14: the list of unwanted words was extended (sexual remarks and insults that led short initials, such as xhd and spz) and applied to the shipped phrase_initials_zh.tsv with tools/filter_phrase_initials.py: 43 phrases dropped, 17 keys left empty and removed. phrase_zh.lm was not rebuilt."
+      "1.14: the list of unwanted words was extended (sexual remarks and insults that led short initials, such as xhd and spz) and applied to the shipped phrase_initials_zh.tsv with tools/filter_phrase_initials.py: 43 phrases dropped, 17 keys left empty and removed. phrase_zh.lm was not rebuilt.",
+      "1.16: rebuilt from LCCC-large (tools/fetch_context_corpus.py --lccc-large --chat-only: the same cleaning, and whole dialogues held out by the hash of their first line, 30.59M training lines and 0.77M held out), counted in shards on disk; keys may contain a, e or o; the unwanted list gained what LCCC-large put first for short initials (垃圾狗, 胸不错 and the like). 114,622 initials keys. phrase_zh.lm was kept from LCCC-base: rebuilt from LCCC-large it changed the first candidate in 89 of 20,626 standalone-word cases (39 now right, 34 now wrong) and in 47 of 15,148 half-typed prefixes (woxia 我下 -> 我瞎) for no net gain."
     ],
-    "build_command": "python tools/build_phrase_counts.py --input <work>/train/lccc.txt --output resources/dictionary/phrase_zh.lm --initials-output resources/dictionary/phrase_initials_zh.tsv"
+    "build_command": "python tools/fetch_context_corpus.py --work <work> --lccc-large --chat-only && python tools/build_phrase_counts.py --input <work>/train/lccc_large.txt --initials-output resources/dictionary/phrase_initials_zh.tsv (phrase_zh.lm: python tools/build_phrase_counts.py --input <work>/train/lccc.txt --output resources/dictionary/phrase_zh.lm --initials-output <scratch>/phrase_initials_base.tsv, from fetch_context_corpus.py without --chat-only)"
   }
 }

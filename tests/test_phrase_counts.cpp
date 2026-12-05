@@ -38,7 +38,10 @@ int main() {
     REQUIRE_TRUE(phrases.load((resources / L"dictionary" / L"phrase_initials_zh.tsv").wstring()));
     REQUIRE_TRUE(!phrases.lookup(L"hd").empty());
     REQUIRE_TRUE(phrases.lookup(L"zzzzzzzzzzzz").empty());
-    REQUIRE_TRUE(phrases.lookup(L"aaaa").empty());
+    // a, e and o may stand for a character without an initial; i, u and v
+    // begin no syllable.
+    REQUIRE_TRUE(!phrases.lookup(L"zmza").empty());
+    REQUIRE_TRUE(phrases.lookup(L"uuuu").empty());
 
     localpinyin::PinyinEngine engine(localpinyin::DictionaryLoadMode::Empty);
     REQUIRE_TRUE(engine.load_dictionary_resource_directory(resources.wstring(), (root / L"user_lexicon.tsv").wstring()));
@@ -57,6 +60,12 @@ int main() {
     REQUIRE_EQ(engine.lookup(L"tlpl", L"").front().text, std::wstring(L"太离谱了"));
     // 吗 is far commoner than 么 in chat.
     REQUIRE_EQ(engine.lookup(L"nichilema", L"").front().text, std::wstring(L"你吃了吗"));
+    // Runs of initials that people send as clauses are pieces of a longer
+    // sentence, though the whole input is not in the table.
+    REQUIRE_TRUE(phrases.lookup(L"hdlxxgx").empty());
+    REQUIRE_EQ(engine.lookup(L"hdlxxgx", L"").front().text, std::wstring(L"好多了谢谢关心"));
+    REQUIRE_TRUE(phrases.lookup(L"wmzhcq").empty());
+    REQUIRE_EQ(engine.lookup(L"wmzhcq", L"").front().text, std::wstring(L"我们坐火车去"));
 
     // Unwanted phrases (tools/phrase_filters.py) never lead short initials.
     REQUIRE_EQ(engine.lookup(L"xhd", L"").front().text.find(L"胸"), std::wstring::npos);
@@ -83,6 +92,7 @@ int main() {
     REQUIRE_EQ(engine.lookup(L"hjbja", L"").front().text, std::wstring(L"好久不见啊"));
     REQUIRE_EQ(engine.lookup(L"rhda", L"").front().text, std::wstring(L"人好多啊"));
     REQUIRE_EQ(engine.lookup(L"wydel", L"").front().text, std::wstring(L"我有点饿了"));
+    REQUIRE_EQ(engine.lookup(L"zmza", L"").front().text, std::wstring(L"这么早啊"));
     REQUIRE_EQ(engine.lookup(L"kna", L"").front().text, std::wstring(L"看"));
     REQUIRE_EQ(engine.lookup(L"hqo", L"").front().text, std::wstring(L"好"));
     REQUIRE_EQ(engine.lookup(L"zho", L"").front().text, std::wstring(L"中"));

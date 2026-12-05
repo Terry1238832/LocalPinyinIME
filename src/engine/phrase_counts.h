@@ -30,8 +30,9 @@ private:
     std::shared_ptr<const Storage> storage_;
 };
 
-// The most frequent chat clauses for a string of consonant initials
-// (phrase_initials_zh.tsv): ndlm is 你到了吗. Memory mapped and searched in place.
+// The most frequent chat clauses for a string of initials (phrase_initials_zh.tsv):
+// ndlm is 你到了吗, zmza (a for 啊) 这么早啊. Whole inputs and runs inside longer
+// initials are looked up. Memory mapped and searched in place.
 class InitialPhrases {
 public:
     bool load(const std::wstring& path);

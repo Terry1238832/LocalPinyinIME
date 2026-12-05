@@ -241,16 +241,18 @@ The 4-gram language model used to rank candidates by the preceding text contains
   (https://opendatacommons.org/licenses/by/1-0/); the underlying pages were collected by Common Crawl
   and are also subject to the Common Crawl terms of use (https://commoncrawl.org/terms-of-use);
   only n-gram statistics are included, no web text;
-- LCCC-base real chat text (https://huggingface.co/datasets/silver/lccc, revision 5bd582fa28cd7143f2f9c852e08e23089d677c44,
-  labelled MIT there; upstream https://github.com/thu-coai/CDial-GPT), from Wang et al., A Large-Scale Chinese Short-Text
-  Conversation Dataset, NLPCC 2020 (arXiv:2008.03946); the underlying posts were collected from Weibo;
-  statistics and network weights derived from it are included, and frequent short clauses (see below), no conversations;
+- LCCC-base and LCCC-large real chat text (https://huggingface.co/datasets/silver/lccc, revision
+  5bd582fa28cd7143f2f9c852e08e23089d677c44, labelled MIT there; upstream https://github.com/thu-coai/CDial-GPT, whose
+  LICENSE file is MIT and whose Chinese disclaimer says the LCCC data and models are for research use only), from Wang et
+  al., A Large-Scale Chinese Short-Text Conversation Dataset, NLPCC 2020 (arXiv:2008.03946); the underlying posts were
+  collected from Weibo and, for LCCC-large, also Tieba, Douban, subtitles and other chat sources; statistics and network
+  weights derived from LCCC-base are included, and frequent short clauses of LCCC-large (see below), no conversations;
 - internal n-grams of the bundled dictionary words.
 The word association model (word_zh.lm) contains only association scores of adjacent lexicon word pairs and runs of
 three words, estimated from the same sources. The neural character model (neural_zh.lm) contains only network
 weights trained on the same sources; no text is included. The chat phrase counts (phrase_zh.lm) contain only hashes and
-rounded counts of short clauses of the LCCC-base text. phrase_initials_zh.tsv contains the text of LCCC-base clauses of two
-to ten characters seen at least 10 times, listed by their initials.
+rounded counts of short clauses of the LCCC-base text. phrase_initials_zh.tsv contains the text of LCCC-large clauses of
+two to ten characters seen at least 10 times, listed by their initials.
 Text was converted to simplified Chinese with OpenCC (Apache-2.0), which is used at authoring time only.
 Sources, downloads and checksums: resources/dictionary/authoring/context_lm_sources.json and resources/dictionary/context_zh.lm.metadata.json in the source repository.
 One line in forty and all evaluation sentences are held out of training.

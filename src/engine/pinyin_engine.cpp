@@ -113,6 +113,17 @@ struct ScoreWeights {
     size_t initials_phrase_length = 4;
     size_t initials_characters = 64;
     size_t initials_words = 48;
+    // Chat clauses (phrase_initials_zh.tsv) as pieces of a longer initials
+    // sentence: up to this many per run of letters (0 off), runs of the given
+    // lengths, at a frequency of base + scale per 1/32 decade of count. Not
+    // in initials after spelled syllables (tail): there they took 麻烦你了
+    // (mafannl) and 我信你个鬼 for next to no gain on held-out chat.
+    size_t initials_chunks = 3;
+    size_t initials_chunk_shortest = 2;
+    size_t initials_chunk_longest = 8;
+    bool initials_chunk_tail = false;
+    int initials_chunk_base = 6000;
+    double initials_chunk_scale = 40.0;
     double chat_phrase = 800.0;
     double chat_phrase_margin = 500.0;
     size_t chat_phrase_length = 4;
@@ -287,6 +298,9 @@ struct DecodeOptions {
     const DomainLexicon* domains = nullptr;
     // Non-null: adjacent word pairs seen together often score higher.
     const WordModel* words = nullptr;
+    // Non-null: chat clauses for runs of initials are sentence pieces.
+    const InitialPhrases* chunks = nullptr;
+    const PhraseCounts* chunk_counts = nullptr;
 };
 
 int word_bonus(const DecodeOptions& options, const SegmentPath& path, const std::wstring& word, bool ends_input) {
@@ -543,6 +557,23 @@ std::vector<std::vector<SegmentPath>> decode_initials(const Dictionary& dictiona
                 if (!all_han(word.text)) continue;
                 extend(word, offset + length);
                 if (++added == weights().initials_words) break;
+            }
+        }
+        // Clauses people send, as pieces of a longer sentence (bzd + lsm: 不
+        // 知道 + 聊什么), at a frequency from how often each is sent.
+        if (options.chunks && weights().initials_chunks > 0) {
+            for (size_t length = std::max<size_t>(2, weights().initials_chunk_shortest); length <= weights().initials_chunk_longest && offset + length <= input.size(); ++length) {
+                if (offset + length < first_new_end) continue;
+                size_t added = 0;
+                for (const auto& phrase : options.chunks->lookup(input.substr(offset, length))) {
+                    if (!all_han(phrase)) continue;
+                    Candidate piece;
+                    piece.text = phrase;
+                    const int level = options.chunk_counts ? options.chunk_counts->level(phrase) : 0;
+                    piece.base_score = std::clamp(weights().initials_chunk_base + static_cast<int>(weights().initials_chunk_scale * level), 0, 20000);
+                    extend(piece, offset + length);
+                    if (++added == weights().initials_chunks) break;
+                }
             }
         }
     }
@@ -1004,6 +1035,12 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"iplen") next.initials_phrase_length = static_cast<size_t>(value);
         else if (key == L"ichars") next.initials_characters = static_cast<size_t>(value);
         else if (key == L"iwords") next.initials_words = static_cast<size_t>(value);
+        else if (key == L"ichunk") next.initials_chunks = static_cast<size_t>(value);
+        else if (key == L"ichunklen") next.initials_chunk_longest = static_cast<size_t>(value);
+        else if (key == L"ichunkmin") next.initials_chunk_shortest = static_cast<size_t>(value);
+        else if (key == L"ichunktail") next.initials_chunk_tail = value != 0.0;
+        else if (key == L"ichunkbase") next.initials_chunk_base = static_cast<int>(value);
+        else if (key == L"ichunkscale") next.initials_chunk_scale = value;
         else if (key == L"pmargin") next.chat_phrase_margin = value;
         else if (key == L"plen") next.chat_phrase_length = static_cast<size_t>(value);
         else if (key == L"tail") next.tail_initials = value != 0.0;
@@ -1155,6 +1192,10 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
 
     const DomainLexicon* scenes = domains_.empty() ? nullptr : &domains_;
     DecodeOptions decoding{options.fuzzy, nullptr, scenes, word_model_.empty() ? nullptr : &word_model_};
+    if (weights().initials_chunks > 0) {
+        decoding.chunks = &initial_phrases_;
+        decoding.chunk_counts = &phrase_counts_;
+    }
     DecodeReuse reuse;
     if (decode_cache_ && decode_cache_->context == context && decode_cache_->fuzzy == options.fuzzy &&
         decode_cache_->learning_revision == learning_.revision() && decode_cache_->epoch == decode_epoch_) {
@@ -1267,7 +1308,9 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
             // each of them and keeps the best sentences overall.
             const std::vector<SegmentPath> starts(dp[offset].begin(),
                 dp[offset].begin() + static_cast<std::ptrdiff_t>(std::min(weights().tail_initials_paths, dp[offset].size())));
-            const auto tail = decode_initials(dictionary_, context_model_, suffix, context, decoding,
+            DecodeOptions tail_decoding = decoding;
+            if (!weights().initials_chunk_tail) tail_decoding.chunks = nullptr;
+            const auto tail = decode_initials(dictionary_, context_model_, suffix, context, tail_decoding,
                 [this](const std::wstring& initial) -> const std::vector<Candidate>& { return characters_for_initial(initial); }, {}, &starts);
             for (size_t reading = 0; reading < std::min(weights().tail_initials_readings, tail.back().size()); ++reading) {
                 auto joined = tail.back()[reading];
