@@ -42,6 +42,13 @@ int main() {
     }
     // The clause before the text conditions it.
     REQUIRE_TRUE(model.score(L"打开", {L"窗户"})[0] > model.score(L"", {L"窗户"})[0]);
+    // A floor raises only the marked characters, and only those below it.
+    const std::vector<std::wstring> unseen = {L"晚安唔西迪西", L"晚安唔西迪西"};
+    const auto plain = model.score(L"", {unseen[0]})[0];
+    const auto floored = model.score(L"", unseen, {0b111000ULL, 0}, -3.0);
+    REQUIRE_TRUE(floored[0] > plain);
+    REQUIRE_TRUE(std::abs(floored[1] - plain) < 1e-6);
+    REQUIRE_TRUE(std::abs(model.score(L"", {unseen[0]}, {0b111000ULL}, -1000.0)[0] - plain) < 1e-6);
 
     localpinyin::NeuralModel missing;
     REQUIRE_TRUE(!missing.load((root / L"absent_neural_zh.lm").wstring()));
@@ -53,6 +60,12 @@ int main() {
     REQUIRE_TRUE(candidates.size() >= 2);
     // 专门买 and 专门卖 both read well, so either may lead.
     REQUIRE_TRUE(candidates[0].text == L"这家店是专门卖厨房用品的" || candidates[1].text == L"这家店是专门卖厨房用品的");
+    // Words newer than the models' text (recent_words_zh.tsv) hold inside a
+    // sentence instead of falling apart into common characters.
+    REQUIRE_TRUE(engine.lookup(L"wananwuxidixi", L"").front().text == L"晚安唔西迪西");
+    REQUIRE_TRUE(engine.lookup(L"zhegeshijushenzhineng", L"").front().text == L"这个是具身智能");
+    // The list changes nothing else: a word the models know keeps its reading.
+    REQUIRE_TRUE(engine.lookup(L"wananwuxi", L"").front().text == L"晚安无锡");
 
     std::filesystem::remove_all(root);
     return 0;

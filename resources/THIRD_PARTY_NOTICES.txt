@@ -258,6 +258,17 @@ Sources, downloads and checksums: resources/dictionary/authoring/context_lm_sour
 One line in forty and all evaluation sentences are held out of training.
 
 
+Words in use from 2020 to 2026 (lexicon batches 654 and 655)
+Batch 654 is a first-party list of internet expressions, show and game names from 2020 to 2025, written by the
+project author. Batch 655 contains individual words chosen by hand from candidates found by counting Chinese
+pages of Common Crawl's monthly crawls CC-MAIN-2020-05 to CC-MAIN-2026-47 (five plain-text WET files of each
+crawl; https://commoncrawl.org, used under the Common Crawl terms of use, https://commoncrawl.org/terms-of-use;
+the pages belong to their authors). Only the selected words, with project-assigned pinyin keys and editorial
+weights, are included; no web text, page addresses or counts. Lists of the crawl files and their SHA-256 sums,
+and the tools that read them, are in the source repository (resources/dictionary/expansion/lexicon_batch_655.json,
+tools/fetch_commoncrawl_zh.py, tools/find_new_words.py).
+
+
 Next-text continuations
 The bundled short next-text continuation pairs are original first-party text authored by LocalPinyinIME contributors and distributed under the project MIT license.
 Weights are relative editorial preferences. No corpus, commercial lexicon or user conversation history is imported.

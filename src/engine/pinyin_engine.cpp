@@ -5,12 +5,14 @@
 #include "pinyin_spelling.h"
 #include "traditional_chars.h"
 #include "typo_correction.h"
+#include "../common/utf_utils.h"
 
 #include <algorithm>
 #include <functional>
 #include <limits>
 #include <iterator>
 #include <filesystem>
+#include <fstream>
 #include <cmath>
 #include <ctime>
 #include <unordered_map>
@@ -151,6 +153,18 @@ struct ScoreWeights {
     int tail_slip_reading = 0;
     // Traditional-only characters rank after every simplified candidate.
     bool demote_traditional = true;
+    // Inside a word of recent_words_zh.tsv, each character after the first
+    // costs the character model at most this much (milli-nats; 0 off). The
+    // models learned from text written before these words came into use
+    // (唔西迪西, 具身智能) and read them as loose characters, so a common
+    // reading won inside sentences (晚安无锡的戏). Not for every word the
+    // model has not seen: that lifted rare old words over common ones (美网
+    // over 没网) and cost 5 points on held-out sentences (1.17.0). -2000
+    // put 好运莲莲 before 好运连连.
+    int word_floor = -3000;
+    size_t word_floor_length = 2;
+    // The neural model's floor (nats) for the same characters; 0 off.
+    double neural_floor = -3.0;
 };
 
 // Fixed in the IME; the evaluation tool may replace them to calibrate on the
@@ -208,6 +222,21 @@ int lexical_score(const Candidate& candidate) {
     return static_cast<int>(std::log1p(static_cast<double>(frequency)) * 150) - 1450 + word_prior + frequency_prior;
 }
 
+// The character model's score of a word after `history`: for a recent word,
+// its first character in context and the rest no lower than word_floor a
+// character (ScoreWeights::word_floor). `floored`: whether that raised it.
+int word_language_score(const ContextModel& context, const std::wstring& history, const Candidate& word, bool recent,
+                        bool& floored) {
+    floored = false;
+    const int full = context.extend_score(history, word.text);
+    if (!recent) return full;
+    const int head = context.extend_score(history, word.text.substr(0, 1));
+    const int lowest = weights().word_floor * static_cast<int>(character_count(word.text) - 1);
+    if (full - head >= lowest) return full;
+    floored = true;
+    return head + lowest;
+}
+
 bool can_compose_token(const Candidate& candidate, bool whole_key_match) {
     // Imported Latin names have spelling keys, which can also be valid pinyin
     // syllables. Keep explicit whole-name lookup and personal choices, while
@@ -260,6 +289,8 @@ struct SegmentPath {
     // The last two Chinese words, for the word association model.
     std::wstring last_word;
     std::wstring word_before_last;
+    // Characters the word floor raised (Candidate::floored).
+    unsigned long long floored = 0;
 };
 
 void prune_paths(std::vector<SegmentPath>& paths) {
@@ -290,6 +321,13 @@ void add_path(std::vector<SegmentPath>& paths, std::unordered_map<std::wstring, 
     }
 }
 
+// Whether `word` gets the word floor: a word of the recent list, long enough.
+bool recent_word(const std::unordered_set<std::wstring>* recent, const Candidate& word) {
+    if (!recent || weights().word_floor >= 0 || !recent->contains(word.text)) return false;
+    const size_t characters = character_count(word.text);
+    return characters >= std::max<size_t>(2, weights().word_floor_length) && word.text.size() == characters;
+}
+
 struct DecodeOptions {
     unsigned fuzzy = 0;
     // Non-null: English terms may be tokens of the sentence.
@@ -301,6 +339,8 @@ struct DecodeOptions {
     // Non-null: chat clauses for runs of initials are sentence pieces.
     const InitialPhrases* chunks = nullptr;
     const PhraseCounts* chunk_counts = nullptr;
+    // Non-null: words newer than the language models' text (word_floor).
+    const std::unordered_set<std::wstring>* recent = nullptr;
 };
 
 int word_bonus(const DecodeOptions& options, const SegmentPath& path, const std::wstring& word, bool ends_input) {
@@ -432,7 +472,7 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
             // A single character chosen elsewhere keeps a quarter of its
             // learned bonus inside a sentence (把 for 我爸爸, 的 for 得奖), the
             // rest only right after the character it was chosen after.
-            struct PreparedCandidate { Candidate candidate; int prior; int contextual_bonus; };
+            struct PreparedCandidate { Candidate candidate; int prior; int contextual_bonus; bool recent = false; };
             std::vector<PreparedCandidate> prepared;
             prepared.reserve(part_candidates.size());
             for (auto& candidate : part_candidates) {
@@ -450,6 +490,7 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                 return left.prior > right.prior;
             });
             if (prepared.size() > weights().span_candidates) prepared.resize(weights().span_candidates);
+            for (auto& item : prepared) item.recent = recent_word(options.recent, item.candidate);
             std::unordered_map<std::wstring, size_t> indices;
             indices.reserve(paths.size() + dp[offset].size() * prepared.size());
             for (size_t index = 0; index < paths.size(); ++index) indices.emplace(paths[index].text, index);
@@ -459,15 +500,21 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                 const wchar_t before = history.empty() ? 0 : history.back();
                 const bool han_before = before >= 0x3400 && before <= 0x9FFF;
                 for (const auto& item : prepared) {
+                    bool floored = false;
+                    const int language = word_language_score(context, history, item.candidate, item.recent, floored);
                     const int here = item.contextual_bonus > 0 && han_before &&
                                      learning.faded_steps(UserLearning::contextual_key(part_pinyin, before), item.candidate.text, now) >= 0
                                          ? item.contextual_bonus : 0;
                     const int score = path.score + item.prior + here - split_penalties[next] - weights().segment_penalty +
-                                      static_cast<int>(weights().language_model * context.extend_score(history, item.candidate.text)) +
+                                      static_cast<int>(weights().language_model * language) +
                                       word_bonus(options, path, item.candidate.text, next == pinyin.size());
-                    add_path(paths, indices, SegmentPath{score, path.segment_count + 1,
-                                                         join_text(path.text, item.candidate.text, path.english_end, false),
-                                                         false, item.candidate.text, path.last_word});
+                    SegmentPath extended{score, path.segment_count + 1,
+                                         join_text(path.text, item.candidate.text, path.english_end, false),
+                                         false, item.candidate.text, path.last_word, path.floored};
+                    if (floored)
+                        for (size_t at = extended.text.size() - item.candidate.text.size() + 1; at < extended.text.size() && at < 64; ++at)
+                            extended.floored |= 1ULL << at;
+                    add_path(paths, indices, std::move(extended));
                 }
             }
             if (paths.size() > weights().beam * 2) prune_paths(paths);
@@ -651,8 +698,12 @@ void rescore_with_neural(const NeuralModel& model, std::vector<Candidate>& ranke
     size_t start = preceding.size();
     while (start > 0 && preceding.size() - start < 24 && preceding[start - 1] >= 0x3400 && preceding[start - 1] <= 0x9FFF) --start;
     std::vector<std::wstring> texts;
-    for (size_t slot : slots) texts.push_back(ranked[slot].text);
-    const auto probabilities = model.score(std::wstring_view(preceding).substr(start), texts);
+    std::vector<unsigned long long> floored;
+    for (size_t slot : slots) {
+        texts.push_back(ranked[slot].text);
+        floored.push_back(weights().neural_floor < 0.0 ? ranked[slot].floored : 0);
+    }
+    const auto probabilities = model.score(std::wstring_view(preceding).substr(start), texts, floored, weights().neural_floor);
     std::vector<std::pair<double, Candidate>> scored;
     for (size_t i = 0; i < slots.size(); ++i)
         scored.emplace_back(ranked[slots[i]].total_score() + weight * 1000.0 * probabilities[i], ranked[slots[i]]);
@@ -725,6 +776,7 @@ Candidate candidate_from_path(const SegmentPath& path, const ContextModel& conte
         (path.english_end ? 0 : static_cast<int>(finish * weights().language_model * context.finish_score(path.text)));
     candidate.complete_segmentation_bonus = kCompleteSegmentationBonus;
     candidate.text = path.text;
+    candidate.floored = path.floored;
     return candidate;
 }
 
@@ -823,6 +875,19 @@ void PinyinEngine::rebuild_context_model(const std::wstring& context_path) {
     if (!context_path.empty()) word_model_.load((std::filesystem::path(context_path).parent_path() / L"word_zh.lm").wstring());
     neural_model_.reset();
     if (!context_path.empty()) neural_model_.load((std::filesystem::path(context_path).parent_path() / L"neural_zh.lm").wstring());
+    recent_words_.clear();
+    if (!context_path.empty()) {
+        // One word a line (UTF-8); text after a tab and lines starting with #
+        // are notes. A missing list leaves every word scored as before.
+        std::ifstream list(std::filesystem::path(context_path).parent_path() / L"recent_words_zh.tsv", std::ios::binary);
+        std::string line;
+        while (std::getline(list, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            const auto word = utf8_to_wide(line.substr(0, line.find('\t')));
+            if (!word.empty()) recent_words_.insert(word);
+        }
+    }
     initial_characters_.clear();
     phrase_counts_.reset();
     if (!context_path.empty()) phrase_counts_.load((std::filesystem::path(context_path).parent_path() / L"phrase_zh.lm").wstring());
@@ -1057,6 +1122,9 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"tslipr") next.tail_slip_reading = static_cast<int>(value);
         else if (key == L"tslipf") next.tail_slip_frequency = static_cast<int>(value);
         else if (key == L"trad") next.demote_traditional = value != 0;
+        else if (key == L"floor") next.word_floor = static_cast<int>(value);
+        else if (key == L"floorlen") next.word_floor_length = static_cast<size_t>(value);
+        else if (key == L"nfloor") next.neural_floor = value;
         else return false;
         if (comma == std::wstring::npos) break;
         start = comma + 1;
@@ -1192,6 +1260,7 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
 
     const DomainLexicon* scenes = domains_.empty() ? nullptr : &domains_;
     DecodeOptions decoding{options.fuzzy, nullptr, scenes, word_model_.empty() ? nullptr : &word_model_};
+    if (!recent_words_.empty()) decoding.recent = &recent_words_;
     if (weights().initials_chunks > 0) {
         decoding.chunks = &initial_phrases_;
         decoding.chunk_counts = &phrase_counts_;
@@ -1361,7 +1430,9 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
                 if (!EnglishTerms::reads_as_pinyin(correction.pinyin)) continue;
                 ++decoded;
                 const auto corrected = parse_input(correction.pinyin);
-                auto corrected_dp = decode(dictionary_, ranker_, learning_, context_model_, corrected, context, {options.fuzzy, nullptr, scenes, decoding.words});
+                DecodeOptions corrected_decoding{options.fuzzy, nullptr, scenes, decoding.words};
+                corrected_decoding.recent = decoding.recent;
+                auto corrected_dp = decode(dictionary_, ranker_, learning_, context_model_, corrected, context, corrected_decoding);
                 for (size_t index = 0; index < std::min<size_t>(2, corrected_dp.back().size()); ++index) {
                     auto candidate = candidate_from_path(corrected_dp.back()[index], context_model_);
                     candidate.segmentation_penalty = correction.cost;

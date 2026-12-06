@@ -16,6 +16,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <vector>
 
@@ -111,6 +112,8 @@ private:
     mutable ContextModel context_model_;
     WordModel word_model_;
     NeuralModel neural_model_;
+    // Lexicon words newer than the language models' text (recent_words_zh.tsv).
+    std::unordered_set<std::wstring> recent_words_;
     PhraseCounts phrase_counts_;
     InitialPhrases initial_phrases_;
     // Common characters by initial (w, zh), for sentences typed as initials.

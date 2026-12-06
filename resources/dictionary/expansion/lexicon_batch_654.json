@@ -1,0 +1,43 @@
+{
+  "batch": "lexicon_batch_654",
+  "license": "MIT",
+  "authoring_source": "first_party_individually_authored",
+  "external_lexicon_import": false,
+  "bulk_third_party_lexicon_import": false,
+  "scope": "2020–2025 网络流行语、热词与作品名",
+  "author": "continuous-lexicon-author",
+  "review_scope": "One AI author listed the expressions from its own knowledge of 2020–2025 Chinese internet usage, read every expression and full-pinyin key, and checked each against the engine (expected rank with no context). Only words the lexicon lacked and the engine did not already put first are kept. No third-party lexicon, slang list or test-derived words.",
+  "pronunciation_dependency": "pypinyin 0.55.0 authoring-only; contextual choices selected by author (鸡汤来咯 uses lo for 咯)",
+  "frequency_policy": "Coarse project-relative editorial weights 6000/5500/5000. 5000 where a common homophone must stay first (明朝 over 鸣潮, 动力 over 冻梨, 太酷啦 over 泰酷辣, 小邓 over 小登). No imported frequency statistics.",
+  "evaluation": "Slang probe (314 expressions, no context): first 195 -> 271, top nine 261 -> 310. See docs/lexicon-2020-2026-words.md for the full evaluation.",
+  "new_entries": 101,
+  "sha256": "2a38ea6639fff3bbafda5d72921caa10fa869f3b8d3391ec1381aecb3b4dda70",
+  "authoring_files_sha256": {
+    "batch654_draft.txt": "1310a1a5cec73ad51695f025c89e7937dea71fe639c46d32d2cbb8fd2d0e0285",
+    "batch654_pronunciation_review.tsv": "d7a5a3e5643eb72431cc56b8301cc966fa39cd028d6713be765e373d23564cd8"
+  },
+  "category_counts": {
+    "b654_slang_2020": 11,
+    "b654_slang_2021": 16,
+    "b654_slang_2022": 16,
+    "b654_slang_2023": 32,
+    "b654_slang_2024": 18,
+    "b654_slang_2025": 8
+  },
+  "weight_counts": {
+    "5000": 14,
+    "5500": 3,
+    "6000": 84
+  },
+  "length_distribution": {
+    "2": 33,
+    "3": 25,
+    "4": 35,
+    "5": 4,
+    "6": 3,
+    "8": 1
+  },
+  "mandatory_polyphone_reviews": 65,
+  "tool": "merge_lexicon_batch.py",
+  "line_endings": "UTF-8 LF"
+}

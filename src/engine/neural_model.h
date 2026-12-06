@@ -22,6 +22,10 @@ public:
     // Natural-log probability of each text after `context` (the clause before
     // it, possibly empty). Texts sharing a beginning reuse its computation.
     [[nodiscard]] std::vector<double> score(std::wstring_view context, const std::vector<std::wstring>& texts) const;
+    // The same, with each character whose bit is set in `floored` (text[i]:
+    // bit i) scored no lower than `floor`.
+    [[nodiscard]] std::vector<double> score(std::wstring_view context, const std::vector<std::wstring>& texts,
+                                            const std::vector<unsigned long long>& floored, double floor) const;
     // Results for one beginning (context, then the first characters of a
     // text) are kept for the next keystroke, which mostly extends them.
     static constexpr size_t kCacheEntries = 512;
@@ -29,7 +33,7 @@ public:
 private:
     struct Storage;
     using State = std::vector<float>;
-    struct Cached { State state; double sum = 0; };
+    struct Cached { State state; double sum = 0; double last = 0; };
     // `scored`: add log P(ch) to the running sum (not for the context).
     [[nodiscard]] Cached advance(const std::wstring& key, const Cached& from, wchar_t ch, bool scored) const;
     [[nodiscard]] int token(wchar_t ch) const noexcept;

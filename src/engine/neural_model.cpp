@@ -186,13 +186,19 @@ NeuralModel::Cached NeuralModel::advance(const std::wstring& key, const Cached& 
     if (cache_.size() >= kCacheEntries) cache_.clear();
     Cached next;
     const int id = token(ch);
-    next.sum = scored ? from.sum + log_probability(from.state, id) : 0.0;
+    next.last = scored ? log_probability(from.state, id) : 0.0;
+    next.sum = scored ? from.sum + next.last : 0.0;
     step(id, from.state, next.state);
     cache_.emplace(key, next);
     return next;
 }
 
 std::vector<double> NeuralModel::score(std::wstring_view context, const std::vector<std::wstring>& texts) const {
+    return score(context, texts, {}, 0.0);
+}
+
+std::vector<double> NeuralModel::score(std::wstring_view context, const std::vector<std::wstring>& texts,
+                                       const std::vector<unsigned long long>& floored, double floor) const {
     std::vector<double> result(texts.size(), 0.0);
     if (empty()) return result;
     // The clause-start state, then the context: cached under keys that
@@ -215,11 +221,15 @@ std::vector<double> NeuralModel::score(std::wstring_view context, const std::vec
     for (size_t index = 0; index < texts.size(); ++index) {
         std::wstring text_key = key;
         Cached at = start;
-        for (wchar_t ch : texts[index]) {
+        const unsigned long long mask = index < floored.size() ? floored[index] : 0;
+        double raised = 0.0;
+        for (size_t position = 0; position < texts[index].size(); ++position) {
+            const wchar_t ch = texts[index][position];
             text_key.push_back(ch);
             at = advance(text_key, at, ch, true);
+            if (position < 64 && (mask >> position & 1) && at.last < floor) raised += floor - at.last;
         }
-        result[index] = at.sum;
+        result[index] = at.sum + raised;
     }
     return result;
 }

@@ -1,0 +1,40 @@
+{
+  "batch": "lexicon_batch_655",
+  "license": "MIT",
+  "authoring_source": "first_party_selected_from_web_counts",
+  "external_lexicon_import": false,
+  "bulk_third_party_lexicon_import": false,
+  "scope": "2020–2026 网页中出现、词库缺少的词语（Common Crawl 统计后人工挑选）",
+  "author": "continuous-lexicon-author",
+  "discovery_source": "Common Crawl CC-MAIN-2020-05 to CC-MAIN-2026-47, five WET files per crawl (310 files, 32.6 GB read, 484,881 Chinese pages); list and SHA-256 in batch655_commoncrawl_manifest.json. Used under the Common Crawl terms of use (https://commoncrawl.org/terms-of-use); no web text, addresses or counts are distributed.",
+  "discovery_method": "tools/find_new_words.py: clean (drop generated hosts, spam, gambling and adult pages, Traditional-script pages; keep prose lines; dedupe; OpenCC t2s) -> count 2-8 character strings by year (228.8 M characters) with neighbour entropy, cohesion (minimum PMI) and number of sites, excluding every lexicon word -> check with the engine (no context). Main list: seen 20+ times on 20+ sites, both neighbour entropies >= 1.5, cohesion >= 3: 179,382 candidates, 21,578 not first. Late list: 75% of uses in 2024-2026 or absent from the 2018-2019 LCCC chat text: 208,020 candidates, 39,068 not first.",
+  "review_scope": "One AI author read the not-first candidates in order of sites (about 2,000 of the main list and 2,000 of the two late lists) and kept real words: general and news vocabulary, internet and technical terms, district and county names, new names of 2024-2026. Rejected: fragments, phrases the engine already composes, site boilerplate, gambling, adult, crypto and web-novel spam, personal names of private people. Every full-pinyin key was read; polyphonic readings were corrected by hand (伺服 sifu, 卒中 cuzhong, 千行百业 qianhangbaiye, 郫都区 piduqu, 盐都区 yanduqu, 长月烬明 changyuejinming, 囤物资 tunwuzi).",
+  "pronunciation_dependency": "pypinyin 0.55.0 authoring-only; contextual choices selected by author",
+  "frequency_policy": "Coarse project-relative editorial weights 6000/5000 chosen per word: 5000 where the engine's current first candidate is a common word that should stay first (抗议 over 抗疫, 休闲 over 修仙). Corpus counts select words but are not imported as frequencies.",
+  "new_entries": 387,
+  "sha256": "a053db20bb1bd61f34ff6830e8d9a49bb874cc7d00a2f8a3a0503a2b0d132999",
+  "authoring_files_sha256": {
+    "batch655_draft.txt": "b3fa5a31fbec531221a1017c1824dbb4d28a5176e1d4a0e03f1a0c344f9ac08b",
+    "batch655_pronunciation_review.tsv": "3c7196de4760297fcabdfcfba1ac33dcac848282c304d784e45adff8dd6fefbb",
+    "batch655_commoncrawl_manifest.json": "a390a9953c92b0bf1902f06eaf8030452b97a9ff57dc7b2409d561a61d592236"
+  },
+  "category_counts": {
+    "b655_web": 317,
+    "b655_web_2024_2026": 48,
+    "b655_web_2020_2023": 22
+  },
+  "weight_counts": {
+    "5000": 217,
+    "6000": 170
+  },
+  "length_distribution": {
+    "2": 233,
+    "3": 102,
+    "4": 47,
+    "5": 4,
+    "6": 1
+  },
+  "mandatory_polyphone_reviews": 171,
+  "tool": "merge_lexicon_batch.py",
+  "line_endings": "UTF-8 LF"
+}

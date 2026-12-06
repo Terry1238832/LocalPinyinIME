@@ -34,6 +34,10 @@ struct Candidate {
     bool correction = false;
     // A word of a usage scene the user chose (常用场景).
     bool domain = false;
+    // Sentences: characters (bit i: text[i], first 64) inside a word of the
+    // recent list that the character model scored up to its floor; the
+    // neural model scores them no lower than its own floor either.
+    unsigned long long floored = 0;
 
     [[nodiscard]] int total_score() const noexcept {
         const long long score = static_cast<long long>(base_score) + user_frequency + exact_match_bonus + complete_segmentation_bonus - segmentation_penalty;
