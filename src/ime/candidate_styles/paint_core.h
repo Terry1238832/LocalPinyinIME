@@ -103,6 +103,10 @@ CandidateLayoutResult layout_capsule(const CandidateLayoutInput& input);
 CandidateLayoutResult layout_column_list(const CandidateLayoutInput& input);
 CandidateLayoutResult layout_split_flap(const CandidateLayoutInput& input);
 CandidateLayoutResult layout_highlighter(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_letter(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_metro(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_terminal(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_neon(const CandidateLayoutInput& input);
 
 void paint_adaptive_flow(const CandidatePaintContext& context);
 void paint_cursor_rail(const CandidatePaintContext& context);
@@ -112,6 +116,10 @@ void paint_capsule(const CandidatePaintContext& context);
 void paint_column_list(const CandidatePaintContext& context);
 void paint_split_flap(const CandidatePaintContext& context);
 void paint_highlighter(const CandidatePaintContext& context);
+void paint_letter(const CandidatePaintContext& context);
+void paint_metro(const CandidatePaintContext& context);
+void paint_terminal(const CandidatePaintContext& context);
+void paint_neon(const CandidatePaintContext& context);
 
 RECT marker_adaptive_flow(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 // Flow's drop `t` into a move from `from` to `to`.
@@ -123,6 +131,10 @@ RECT marker_capsule(const CandidateLayoutResult& layout, std::optional<size_t> h
 RECT marker_column_list(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 RECT marker_split_flap(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 RECT marker_highlighter(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_letter(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_metro(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_terminal(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_neon(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 RECT track_cursor_rail(const CandidateLayoutResult& layout);
 
 }  // namespace candidate_styles

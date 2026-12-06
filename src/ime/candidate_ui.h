@@ -40,15 +40,22 @@ enum class CandidateStyle {
     Capsule,        // "capsule": one rounded bar, a solid pill on the choice
     ColumnList,     // "column": one candidate per row under the pinyin
     SplitFlap,      // "flap": a departure board, every character on a flap tile
-    Highlighter     // "marker": a paper slip, the choice swiped with a highlighter
+    Highlighter,    // "marker": a paper slip, the choice swiped with a highlighter
+    // The creative styles (their own group in the settings app).
+    Letter,         // "letter": vertical columns on red-ruled letter paper, read right to left
+    Metro,          // "metro": stations along a metro line, the pinyin its line badge
+    Terminal,       // "term": a terminal prompt, the choice in reverse video
+    Neon            // "neon": neon tubes on a wall, the current word lit
 };
 
 inline constexpr CandidateStyle kDefaultCandidateStyle = CandidateStyle::AdaptiveFlow;
-inline constexpr std::array<CandidateStyle, 8> kCandidateStyles{
+inline constexpr std::array<CandidateStyle, 12> kCandidateStyles{
     CandidateStyle::CursorRail, CandidateStyle::ModernType,
     CandidateStyle::FloatingGlass, CandidateStyle::AdaptiveFlow,
     CandidateStyle::Capsule, CandidateStyle::ColumnList,
-    CandidateStyle::SplitFlap, CandidateStyle::Highlighter};
+    CandidateStyle::SplitFlap, CandidateStyle::Highlighter,
+    CandidateStyle::Letter, CandidateStyle::Metro,
+    CandidateStyle::Terminal, CandidateStyle::Neon};
 
 // Adaptive Flow's three forms, chosen from the measured candidates.
 enum class CandidateFlowForm {
@@ -60,7 +67,9 @@ enum class CandidateFlowForm {
 // Fonts the styles draw with (all ship with Windows).
 enum class CandidateFontFace {
     Ui,       // Microsoft YaHei UI: Chinese, pinyin, labels
-    Numeral   // Segoe UI: Modern Type's small figures
+    Numeral,  // Segoe UI: Modern Type's small figures
+    Brush,    // KaiTi: Letter's brush-written characters
+    Mono      // Consolas: Terminal's fixed-width text (Chinese falls back)
 };
 
 enum class CandidatePlacement {
@@ -244,6 +253,13 @@ struct CandidateLayoutInput {
     std::optional<CandidateFlowForm> previous_flow_form;
 };
 
+// One flap tile of a Split-Flap candidate: a full-width character, or a run
+// of Latin letters and digits that reads as one word.
+struct CandidateTile {
+    RECT rect{};
+    std::wstring text;
+};
+
 struct CandidateItemLayout {
     size_t candidate_index = 0; // Original model index, never a truncated label lookup.
     size_t page_number = 1;
@@ -260,6 +276,10 @@ struct CandidateItemLayout {
     int horizontal_padding_px = 0;
     int number_gap_px = 0;
     std::wstring display_text;
+    // Split-Flap: the tiles the candidate shows, left to right; "…" on the
+    // last when it is cut. Letter: the characters down its column, "︙" last
+    // when it is cut. Empty in the other styles.
+    std::vector<CandidateTile> tiles;
 };
 
 // The popup is a rounded panel with a soft shadow. The window extends the
@@ -402,8 +422,8 @@ CandidateTextSize parse_candidate_text_size(const std::wstring& value) noexcept;
 std::wstring candidate_theme_mode_to_string(CandidateThemeMode mode);
 std::wstring candidate_text_size_to_string(CandidateTextSize size);
 // Style ids are "flow", "rail", "type", "glass", "capsule", "column",
-// "flap" and "marker"; anything else (a missing
-// key, a value from a newer version) falls back to the default style.
+// "flap", "marker", "letter", "metro", "term" and "neon"; anything else (a
+// missing key, a value from a newer version) falls back to the default style.
 CandidateStyle parse_candidate_style(const std::wstring& value) noexcept;
 std::wstring candidate_style_to_string(CandidateStyle style);
 const wchar_t* candidate_font_family(CandidateFontFace face) noexcept;

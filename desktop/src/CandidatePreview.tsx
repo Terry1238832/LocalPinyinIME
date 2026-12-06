@@ -32,15 +32,27 @@ function dropTiming(from: Drop | null, to: Omit<Drop, 'timing'>) {
   return all;
 }
 
-export const candidateStyles: { value: CandidateStyle; name: string; english: string; description: string }[] = [
-  { value: 'rail', name: '光标轨道', english: 'Cursor Rail', description: '候选排在一条轨道上，焦点线随指针滑动；紧凑精准，适合高频输入。' },
-  { value: 'type', name: '现代活字', english: 'Modern Type', description: '让汉字做主角：字号、字重和一道朱红短线区分主次，没有按钮感。' },
-  { value: 'glass', name: '悬浮晶体', english: 'Floating Glass', description: '分层的悬浮面板，当前候选是一枚陶瓷质感的实体键帽。' },
-  { value: 'flow', name: '自适应流体', english: 'Adaptive Flow', description: '当前候选是一滴流动的液体：换候选时拉长、收腰、再聚拢流过去；窗口按候选长短在紧凑、平衡、展开三种形态间切换。' },
-  { value: 'capsule', name: '胶囊', english: 'Capsule', description: '整个窗口是一条圆角长条：拼音在左，候选随后，当前候选是一枚实心胶囊。窗口最矮。' },
-  { value: 'column', name: '竖排列表', english: 'Column List', description: '候选一行一个，像菜单一样从上往下读；长词和整句都能完整显示。' },
-  { value: 'flap', name: '翻牌', english: 'Split-Flap', description: '机场航班牌：每个字一块翻页牌，当前候选是一排琥珀色牌；候选变化时，变了的字一块接一块翻过来。' },
-  { value: 'marker', name: '荧光笔', english: 'Highlighter', description: '一张笔记纸：当前候选被荧光笔划上一道，笔触跟着指针走，换词时重新划一笔。' },
+// Classic styles refine the familiar candidate bar; creative ones borrow a
+// whole object (a letter, a line map, a terminal, a sign) for the window.
+export type StyleCategory = 'classic' | 'creative';
+export const styleCategories: { value: StyleCategory; name: string; description: string }[] = [
+  { value: 'classic', name: '经典', description: '熟悉的横向候选条，各有一种表达当前候选的方式。' },
+  { value: 'creative', name: '创意', description: '把候选框做成一件别的东西：信笺、线路图、终端、霓虹招牌。输入规则不变。' },
+];
+
+export const candidateStyles: { value: CandidateStyle; category: StyleCategory; name: string; english: string; description: string }[] = [
+  { value: 'rail', category: 'classic', name: '光标轨道', english: 'Cursor Rail', description: '候选排在一条轨道上，焦点线随指针滑动；紧凑精准，适合高频输入。' },
+  { value: 'type', category: 'classic', name: '现代活字', english: 'Modern Type', description: '让汉字做主角：字号、字重和一道朱红短线区分主次，没有按钮感。' },
+  { value: 'glass', category: 'classic', name: '悬浮晶体', english: 'Floating Glass', description: '分层的悬浮面板，当前候选是一枚陶瓷质感的实体键帽。' },
+  { value: 'flow', category: 'classic', name: '自适应流体', english: 'Adaptive Flow', description: '当前候选是一滴流动的液体：换候选时拉长、收腰、再聚拢流过去；窗口按候选长短在紧凑、平衡、展开三种形态间切换。' },
+  { value: 'capsule', category: 'classic', name: '胶囊', english: 'Capsule', description: '整个窗口是一条圆角长条：拼音在左，候选随后，当前候选是一枚实心胶囊。窗口最矮。' },
+  { value: 'column', category: 'classic', name: '竖排列表', english: 'Column List', description: '候选一行一个，像菜单一样从上往下读；长词和整句都能完整显示。' },
+  { value: 'flap', category: 'classic', name: '翻牌', english: 'Split-Flap', description: '机场航班牌：每个字一块翻页牌，当前候选是一排琥珀色牌；候选变化时，变了的字一块接一块翻过来。' },
+  { value: 'marker', category: 'classic', name: '荧光笔', english: 'Highlighter', description: '一张笔记纸：当前候选被荧光笔划上一道，笔触跟着指针走，换词时重新划一笔。' },
+  { value: 'letter', category: 'creative', name: '信笺', english: 'Letter', description: '一页朱丝栏信笺：候选竖着写，从右往左排，楷书。当前候选在最右一行，大一号、墨色最浓，序号盖一枚朱印。' },
+  { value: 'metro', category: 'creative', name: '地铁', english: 'Metro', description: '一张地铁线路图：拼音是线路牌，候选是沿线的车站。列车停在当前候选，开过的一段变灰；还有下一页时线路继续延伸，最后一页到终点站。' },
+  { value: 'term', category: 'creative', name: '终端', english: 'Terminal', description: '一个命令行：提示符加拼音和块状光标，候选是编号菜单，当前候选反白。深色是绿色荧光屏和扫描线，浅色是带齿孔的绿条打印纸。' },
+  { value: 'neon', category: 'creative', name: '霓虹', english: 'Neon', description: '砖墙上的霓虹招牌：只有当前候选亮着，光晕洒在墙上；换词时它慢慢亮起来，不闪烁。指针下的候选亮一半。' },
 ];
 
 // What the preview shows: a fixed input, as the IME would list it.
@@ -82,6 +94,25 @@ function paginate(count: number, available: number, gap: number, width: (index: 
     start = end;
   }
   return pages.length ? pages : [{ start: 0, end: 0 }];
+}
+
+// Split-Flap's tiles, as split_flap.cpp makes them: one per full-width
+// character, one per run of Latin letters, digits and ASCII marks; a space is
+// a wider gap before the next tile, not a blank tile.
+type FlapPiece = { text: string; run: boolean; spaced: boolean };
+function flapPieces(word: string): FlapPiece[] {
+  const pieces: FlapPiece[] = [];
+  let space = false;
+  for (const character of Array.from(word)) {
+    if (/^[ \t 　]$/.test(character)) { space = pieces.length > 0; continue; }
+    const code = character.codePointAt(0) ?? 0;
+    const run = (code > 0x20 && code < 0x7f) || (code >= 0xc0 && code <= 0x24f && code !== 0xd7 && code !== 0xf7);
+    const last = pieces[pieces.length - 1];
+    if (run && !space && last?.run) { last.text += character; continue; }
+    pieces.push({ text: character, run, spaced: space });
+    space = false;
+  }
+  return pieces.length ? pieces : [{ text: word, run: false, spaced: false }];
 }
 
 const expandedRows = 5;
@@ -210,12 +241,14 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
       const left = number.getBoundingClientRect().left - origin;
       setMarker({ left, width: Math.min(wordBox.right, item.getBoundingClientRect().right) - origin - left });
     } else if (style === 'marker') {
-      // Over most of the word, from just before it to a little past its
-      // end, slightly low: as highlighter.cpp places it.
+      // Over the whole word, glyph tops included, from just before it to a
+      // little past its end, slightly low: as highlighter.cpp places it. The
+      // box is skewed about its middle (candidate-styles.css), so these are
+      // the chisel ends' midpoints and both ends stay clear of the number.
       const size = parseFloat(getComputedStyle(word).fontSize);
       const center = (wordBox.top + wordBox.bottom) / 2 - line.getBoundingClientRect().top;
-      setMarker({ left: wordBox.left - origin - size * 0.08, width: wordBox.width + size * 0.33,
-        top: center - size * 0.3, height: size * 0.75 });
+      setMarker({ left: wordBox.left - origin - size * 0.05, width: wordBox.width + size * 0.21,
+        top: center - size * 0.56, height: size * 1.16 });
     } else {
       const size = parseFloat(getComputedStyle(word).fontSize);
       setMarker({ left: wordBox.left - origin, width: Math.min(wordBox.width, Math.max(14, size)) });
@@ -272,7 +305,7 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
   // Split-Flap: where each slot's tiles start along the row, so the tiles
   // turn over one after another from the left.
   const tileStarts = shown.reduce<number[]>((starts, word, index) =>
-    [...starts, index ? starts[index - 1] + Array.from(shown[index - 1]).length : 0], []);
+    [...starts, index ? starts[index - 1] + flapPieces(shown[index - 1]).length : 0], []);
   // Adaptive Flow: where the current choice is while the drop is away.
   const traced = (slot: number) => style === 'flow' && form !== 'balanced' && slot === 0 && hovered !== null && hovered !== 0;
   const candidate = (word: string, slot: number, focus: boolean, extra?: ReactNode, measure = false) =>
@@ -283,8 +316,9 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
       onMouseLeave={measure ? undefined : () => setHovered(current => current === slot ? null : current)}>
       <span className="candidate-number">{slot + 1}</span>
       <span className="candidate-word">{style === 'flap'
-        ? Array.from(word).map((character, index) => <span key={index} className="flap-tile"
-            style={measure ? undefined : { animationDelay: `${((tileStarts[slot] ?? 0) + index) * 16}ms` }}>{character}</span>)
+        ? flapPieces(word).map((piece, index) => <span key={index}
+            className={`flap-tile${piece.run ? ' run' : ''}${piece.spaced ? ' spaced' : ''}`}
+            style={measure ? undefined : { animationDelay: `${((tileStarts[slot] ?? 0) + index) * 16}ms` }}>{piece.text}</span>)
         : word}</span>
       {extra}
     </span>;
@@ -323,7 +357,9 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
           <span className="candidate-gear" aria-hidden="true"><Icon name="gear" size={15} /></span>
         </div>
       </div>
-      <div className="paged-candidate-row" ref={row} tabIndex={words.length ? 0 : undefined} role="group" aria-label={`${label}，左右箭头翻页`} onKeyDown={handleKeys}>
+      {/* data-more: Metro's line runs on toward the next page. */}
+      <div className="paged-candidate-row" ref={row} tabIndex={words.length ? 0 : undefined} role="group" aria-label={`${label}，左右箭头翻页`} onKeyDown={handleKeys}
+        data-more={currentPage + 1 < pages.length ? '' : undefined}>
         <div className="paged-candidate-items" key={`${listKey}:${currentPage}:${style}:${form}`}
           style={style === 'column' ? { '--rows': rows } as CSSProperties : undefined}>{body}</div>
         {style === 'rail' && words.length > 0 && <span className="rail-line" aria-hidden="true" />}

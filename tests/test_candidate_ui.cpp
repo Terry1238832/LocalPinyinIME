@@ -753,6 +753,11 @@ int main() {
         REQUIRE_TRUE(EqualRect(&still, &key));
         REQUIRE_TRUE(candidate_paint::is_empty(candidate_track_target(glass)));
         REQUIRE_TRUE(make_candidate_palette(CandidateThemeMode::Light, false, CandidateStyle::FloatingGlass).focus_shadow_alpha > 0);
+        // On light glass a white key barely stands out: its rim is brand
+        // blue, unlike the grey edge of a hovered alternative.
+        const auto light_glass = make_candidate_palette(CandidateThemeMode::Light, false, CandidateStyle::FloatingGlass);
+        REQUIRE_TRUE(GetBValue(light_glass.focus_border) > GetRValue(light_glass.focus_border) + 80);
+        REQUIRE_TRUE(light_glass.focus_border != light_glass.chip_border);
     }
 
     // Capsule: one fully rounded bar, the pinyin at its left end; the solid
@@ -769,6 +774,22 @@ int main() {
         REQUIRE_TRUE(EqualRect(&pill, &capsule.items[0].bounds));
         const auto palette = make_candidate_palette(CandidateThemeMode::Light, false, CandidateStyle::Capsule);
         REQUIRE_TRUE(palette.focus_background == palette.focus_bar && palette.focus_text != palette.text);
+
+        // A whole sentence as the current choice: the bar grows past its usual
+        // 800 so the first page still offers two alternatives; short words
+        // keep the usual bar, and a narrow work area still bounds it.
+        const RECT wide = make_rect(0, 0, 1920, 1080);
+        const std::vector<std::wstring> sentences = {L"我今天下午要去图书馆还书", L"我今天下午要去图书馆",
+                                                     L"我今天下午", L"我今天", L"我"};
+        const auto long_choice = layout_for(sentences, middle, wide, 96, options);
+        REQUIRE_TRUE(long_choice.items.size() >= 3);
+        REQUIRE_TRUE(width(long_choice.panel_rect) > scale_dip(800, 96));
+        for (const auto& item : long_choice.items) REQUIRE_TRUE(!item.truncated);
+        const auto short_words = layout_for({L"你好世界", L"你好", L"拟好", L"你", L"泥", L"尼", L"妮", L"逆", L"倪"},
+                                            middle, wide, 96, options);
+        REQUIRE_TRUE(width(short_words.panel_rect) <= scale_dip(800, 96));
+        const auto narrow = layout_for(sentences, middle, make_rect(0, 0, 640, 480), 96, options);
+        REQUIRE_TRUE(narrow.visible && width(narrow.panel_rect) <= 640);
     }
 
     // Column List: one candidate per row under the pinyin, at full width.
@@ -817,9 +838,9 @@ int main() {
         }
     }
 
-    // Split-Flap: every character on a tile of one shared width; long
-    // candidates show as many tiles as fit. Nothing slides: the amber tiles
-    // stay with the current choice.
+    // Split-Flap: every full-width character on a tile of one shared width;
+    // long candidates show as many tiles as fit, then "…". Nothing slides:
+    // the amber tiles stay with the current choice.
     {
         CandidateWindowOptions options;
         options.style = CandidateStyle::SplitFlap;
@@ -840,12 +861,25 @@ int main() {
         const auto long_flap = layout_for({std::wstring(60, L'长'), L"你好"}, middle, make_rect(0, 0, 500, 400), 96, options);
         REQUIRE_TRUE(long_flap.items.front().truncated);
         REQUIRE_TRUE(width(long_flap.items.front().text_bounds) % (tile + gap) == tile);
+        REQUIRE_TRUE(long_flap.items.front().tiles.back().text == L"…");
+        // Mixed Chinese and English: a Latin run shares one tile sized to it,
+        // a space is a wider gap (no blank tile), Chinese stays one per tile.
+        const auto mixed = layout_for({L"Windows 输入法", L"v1.2", L"你"}, middle, make_rect(0, 0, 1920, 1080), 96, options);
+        const auto& board = mixed.items.front().tiles;
+        REQUIRE_EQ(board.size(), size_t{4});
+        REQUIRE_TRUE(board[0].text == L"Windows" && board[1].text == L"输" && board[3].text == L"法");
+        REQUIRE_TRUE(width(board[0].rect) > tile && width(board[1].rect) == tile);
+        REQUIRE_TRUE(board[1].rect.left - board[0].rect.right > gap && board[2].rect.left - board[1].rect.right == gap);
+        REQUIRE_TRUE(!mixed.items.front().truncated);
+        REQUIRE_TRUE(mixed.items[1].tiles.size() == 1 && mixed.items[1].tiles.front().text == L"v1.2");
+        REQUIRE_TRUE(mixed.items[2].tiles.size() == 1 && width(mixed.items[2].tiles.front().rect) == tile);
         const auto palette = make_candidate_palette(CandidateThemeMode::Dark, false, CandidateStyle::SplitFlap);
         REQUIRE_TRUE(palette.focus_background != palette.inner_edge && palette.surface_top != palette.inner_edge);
     }
 
-    // Highlighter: a stroke behind the lower part of the current word,
-    // a little past both ends; it moves to the word under the pointer.
+    // Highlighter: a stroke behind the whole current word, glyph tops
+    // included, a little past both ends; it moves to the word under the
+    // pointer. (Partly covered, a word on dark paper is drawn in two inks.)
     {
         CandidateWindowOptions options;
         options.style = CandidateStyle::Highlighter;
@@ -854,12 +888,116 @@ int main() {
         const auto covers = [&](const RECT& band, const CandidateItemLayout& item) {
             const int center = (item.text_bounds.top + item.text_bounds.bottom) / 2;
             return band.left < item.text_bounds.left && band.right > item.text_bounds.left &&
-                   band.top < center + marker.candidate_font_px / 2 && band.bottom > center &&
-                   is_inside(item.bounds, band);
+                   band.top <= center - marker.candidate_font_px / 2 &&
+                   band.bottom >= center + marker.candidate_font_px / 2 && is_inside(item.bounds, band);
         };
         REQUIRE_TRUE(covers(candidate_marker_target(marker, std::nullopt), marker.items[0]));
         REQUIRE_TRUE(covers(candidate_marker_target(marker, marker.items[2].candidate_index), marker.items[2]));
         REQUIRE_TRUE(candidate_style_reveals(CandidateStyle::Highlighter));
+    }
+
+    // Letter: every candidate a column read top to bottom, the columns right
+    // to left, the current one rightmost under the pinyin; the sheet is ruled
+    // in whole columns; a long column stops at eight characters with "︙".
+    {
+        CandidateWindowOptions options;
+        options.style = CandidateStyle::Letter;
+        const auto letter = layout_for({L"你好世界", L"你好", L"拟好", L"你，好"}, middle, work, 96, options);
+        REQUIRE_TRUE(letter.visible && letter.items.size() == 4);
+        const int column = width(letter.items.front().bounds);
+        for (size_t i = 0; i < letter.items.size(); ++i) {
+            const auto& item = letter.items[i];
+            REQUIRE_EQ(width(item.bounds), column);
+            REQUIRE_TRUE(height(item.bounds) > width(item.bounds));
+            if (i) REQUIRE_EQ(item.bounds.right, letter.items[i - 1].bounds.left);
+            REQUIRE_TRUE(!item.tiles.empty() && item.number_bounds.bottom <= item.tiles.front().rect.top);
+            for (size_t k = 0; k < item.tiles.size(); ++k) {
+                REQUIRE_TRUE(is_inside(item.bounds, item.tiles[k].rect));
+                if (k) REQUIRE_EQ(item.tiles[k].rect.top, item.tiles[k - 1].rect.bottom);
+            }
+        }
+        REQUIRE_EQ(letter.items.front().tiles.size(), size_t{4});
+        REQUIRE_EQ(letter.items.front().bounds.right, letter.composition_rect.right);
+        // Chinese punctuation takes its vertical form.
+        REQUIRE_TRUE(letter.items[3].tiles[1].text == L"︐");
+        REQUIRE_EQ(width(letter.rail_rect) % column, 0);
+        // The ink wash moves into the column under the pointer.
+        REQUIRE_TRUE(is_inside(letter.items[2].bounds, candidate_marker_target(letter, letter.items[2].candidate_index)));
+        const auto long_letter = layout_for({std::wstring(20, L'长'), L"你好"}, middle, work, 96, options);
+        const auto& cut = long_letter.items.front();
+        REQUIRE_TRUE(cut.truncated && cut.tiles.back().text == L"︙" && cut.tiles.size() <= size_t{8});
+        REQUIRE_TRUE(!long_letter.items[1].truncated);
+    }
+
+    // Metro: the pinyin is the badge at the line's start; every station's
+    // circle sits on one line with its name below; the train stands on the
+    // station's circle. The line ends at a terminus on the last page and runs
+    // on toward the controls while more pages follow.
+    {
+        CandidateWindowOptions options;
+        options.style = CandidateStyle::Metro;
+        const auto metro = layout_for({L"你好世界", L"你好", L"拟好", L"你"}, middle, work, 96, options);
+        REQUIRE_TRUE(metro.visible && metro.items.size() == 4);
+        const int line = (metro.items.front().number_bounds.top + metro.items.front().number_bounds.bottom) / 2;
+        REQUIRE_TRUE(metro.query_rect.right <= metro.items.front().bounds.left);
+        REQUIRE_TRUE(metro.query_rect.top < line && metro.query_rect.bottom > line);
+        REQUIRE_TRUE(is_inside(metro.query_rect, metro.composition_rect));
+        for (size_t i = 0; i < metro.items.size(); ++i) {
+            const auto& item = metro.items[i];
+            REQUIRE_EQ((item.number_bounds.top + item.number_bounds.bottom) / 2, line);
+            REQUIRE_TRUE(item.text_bounds.top >= item.number_bounds.bottom && !item.truncated);
+            if (i) REQUIRE_TRUE(item.number_bounds.left > metro.items[i - 1].number_bounds.right);
+        }
+        REQUIRE_TRUE(metro.rail_rect.top == line && metro.rail_rect.left == metro.query_rect.right);
+        REQUIRE_TRUE(!metro.has_next_page && metro.rail_rect.right > metro.items.back().number_bounds.right);
+        const RECT train = candidate_marker_target(metro, metro.items[2].candidate_index);
+        REQUIRE_TRUE(EqualRect(&train, &metro.items[2].number_bounds));
+        std::vector<std::wstring> many;
+        for (int i = 0; i < 30; ++i) many.push_back(L"候选" + std::to_wstring(i));
+        const auto paged = layout_for(many, middle, make_rect(0, 0, 600, 400), 96, options);
+        REQUIRE_TRUE(paged.has_next_page && paged.rail_rect.right >= paged.items.back().bounds.right);
+        REQUIRE_TRUE(paged.rail_rect.right <= paged.previous_page_rect.left);
+    }
+
+    // Terminal: a prompt and the pinyin on the first line, the menu below in
+    // the monospaced face; the current entry in reverse video, the block
+    // covering the whole entry and moving to the one under the pointer.
+    {
+        CandidateWindowOptions options;
+        options.style = CandidateStyle::Terminal;
+        const auto term = layout_for({L"你好世界", L"你好", L"拟好", L"你"}, middle, work, 96, options);
+        REQUIRE_TRUE(term.visible && term.number_face == CandidateFontFace::Mono);
+        REQUIRE_TRUE(term.mark_rect.right <= term.composition_rect.left);
+        REQUIRE_TRUE(term.composition_rect.bottom <= term.items.front().bounds.top);
+        for (size_t i = 1; i < term.items.size(); ++i)
+            REQUIRE_TRUE(term.items[i].bounds.left >= term.items[i - 1].bounds.right);
+        const RECT block = candidate_marker_target(term, term.items[1].candidate_index);
+        REQUIRE_TRUE(EqualRect(&block, &term.items[1].bounds));
+        // Reverse video: the block is the ink, the text on it the paper.
+        const auto paper = make_candidate_palette(CandidateThemeMode::Light, false, CandidateStyle::Terminal);
+        REQUIRE_TRUE(paper.focus_background == paper.text && paper.focus_text == paper.background);
+        const auto screen = make_candidate_palette(CandidateThemeMode::Dark, false, CandidateStyle::Terminal);
+        REQUIRE_TRUE(screen.focus_background == screen.text && GetGValue(screen.text) > 0xC0 && GetGValue(screen.focus_text) < 0x40);
+    }
+
+    // Neon: signs do not move, so there is no moving focus; the current word
+    // fades up instead (a reveal). Words are measured lit, so lighting one
+    // never pushes the others.
+    {
+        CandidateWindowOptions options;
+        options.style = CandidateStyle::Neon;
+        const auto neon = layout_for({L"你好世界", L"你好", L"拟好", L"你"}, middle, work, 96, options);
+        REQUIRE_TRUE(neon.visible && candidate_style_reveals(CandidateStyle::Neon));
+        REQUIRE_TRUE(candidate_paint::is_empty(candidate_marker_target(neon, std::nullopt)));
+        for (const auto& item : neon.items) {
+            REQUIRE_TRUE(candidate_paint::is_empty(candidate_marker_target(neon, item.candidate_index)));
+            REQUIRE_TRUE(!item.truncated);
+        }
+        REQUIRE_TRUE(neon.focus_weight > neon.item_weight);
+        // On the dark wall the lit core is near white inside a saturated pink glow.
+        const auto wall = make_candidate_palette(CandidateThemeMode::Dark, false, CandidateStyle::Neon);
+        REQUIRE_TRUE(GetRValue(wall.focus_text) > 0xF0 && GetGValue(wall.focus_text) > 0xE0);
+        REQUIRE_TRUE(GetRValue(wall.focus_background) > 0xF0 && GetGValue(wall.focus_background) < 0x80);
     }
 
     // Adaptive Flow chooses its form from the measured candidates...

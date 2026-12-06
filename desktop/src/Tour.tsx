@@ -42,7 +42,7 @@ interface TourStep {
 const steps: TourStep[] = [
   {
     page: 'appearance', target: 'styles', title: '挑一个候选窗口',
-    body: () => <p>这八种风格就是你打字时候选窗口的样子。点一张卡片，上面的预览和正在用的输入法一起换，不用保存。</p>,
+    body: () => <p>这十二种风格就是你打字时候选窗口的样子，分“经典”和“创意”两类。点一张卡片，上面的预览和正在用的输入法一起换，不用保存。</p>,
     tryIt: '点一张风格卡片试试',
     done: (now, before) => now.candidateStyle !== before.candidateStyle
       ? `已换成${candidateStyles.find(item => item.value === now.candidateStyle)?.name ?? '新风格'}` : null,

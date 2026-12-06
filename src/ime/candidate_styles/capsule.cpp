@@ -12,6 +12,13 @@ namespace localpinyin::candidate_styles {
 
 using namespace candidate_layout;
 
+namespace {
+
+// Candidates the first page shows before the bar settles for fewer.
+constexpr size_t kCapsuleMinShown = 3;
+
+}  // namespace
+
 CandidateLayoutResult layout_capsule(const CandidateLayoutInput& input) {
     CandidateLayoutResult result;
     result.style = CandidateStyle::Capsule;
@@ -21,7 +28,7 @@ CandidateLayoutResult layout_capsule(const CandidateLayoutInput& input) {
     const Frame& f = *frame;
     const size_t count = f.count();
 
-    const int max_width = (std::min)(f.dip(800), f.work_width());
+    const int usual_width = (std::min)(f.dip(800), f.work_width());
     const int margin = f.dip(kShadowMarginDip);
     const int end_pad = f.fit(14, 48);
     const int gap = f.fit(2, 160);
@@ -34,11 +41,12 @@ CandidateLayoutResult layout_capsule(const CandidateLayoutInput& input) {
     result.number_font_px = candidate_number_font_px(result.candidate_font_px, result.dpi);
     result.hint_font_px = f.dip(11);
     const int panel_height = (std::min)(result.candidate_font_px + f.dip(20), f.work_height());
-    const int inner_max = (std::max)(1, max_width - end_pad * 2);
+    const int usual_inner = (std::max)(1, usual_width - end_pad * 2);
 
-    // The pinyin keeps a modest share of the bar; long input is ellipsized.
+    // The pinyin keeps a modest share of the usual bar; long input is
+    // ellipsized. A bar widened for long candidates gives the room to them.
     const int composition_width = clamp_int(f.composition_width(result.composition_font_px) + f.dip(6),
-                                            f.dip(28), (std::max)(f.dip(28), inner_max / 4));
+                                            f.dip(28), (std::max)(f.dip(28), usual_inner / 4));
     const int divider_space = f.fit(10, 96) * 2 + 1;
     const int lead = composition_width + divider_space;
     // The candidates stop a little short of the page controls.
@@ -53,6 +61,14 @@ CandidateLayoutResult layout_capsule(const CandidateLayoutInput& input) {
     }
     const auto slot_width = [&](size_t i) { return pill_pad * 2 + number_widths[i] + number_gap + text_widths[i]; };
     const int controls_estimate = controls_width(true, input.settings_button, controls);
+    // A whole sentence as the current choice would fill the usual bar alone
+    // and push every alternative to later pages. The bar then grows, up to
+    // the work area, until the first page holds the choice and two more.
+    const size_t wanted = (std::min)(count, kCapsuleMinShown);
+    int wanted_width = 0;
+    for (size_t i = 0; i < wanted; ++i) wanted_width += (i ? gap : 0) + slot_width(i);
+    const int widest_inner = (std::max)(usual_inner, f.work_width() - end_pad * 2);
+    const int inner_max = clamp_int(lead + wanted_width + controls_gap + controls_estimate, usual_inner, widest_inner);
     const int row_available = (std::max)(1, inner_max - lead - controls_gap - controls_estimate);
     const auto slice = apply_pages(result, input,
         paginate(count, row_available, gap, [&](size_t i, bool) { return slot_width(i); }), count);

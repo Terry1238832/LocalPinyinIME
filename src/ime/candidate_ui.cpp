@@ -405,6 +405,22 @@ CandidateThemePalette make_candidate_palette(CandidateThemeMode mode, bool syste
             palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_marker_dark)
                            : LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_marker_light);
             break;
+        case CandidateStyle::Letter:
+            palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_letter_dark)
+                           : LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_letter_light);
+            break;
+        case CandidateStyle::Metro:
+            palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_metro_dark)
+                           : LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_metro_light);
+            break;
+        case CandidateStyle::Terminal:
+            palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_term_dark)
+                           : LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_term_light);
+            break;
+        case CandidateStyle::Neon:
+            palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_neon_dark)
+                           : LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_neon_light);
+            break;
         case CandidateStyle::AdaptiveFlow:
         default:
             palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_flow_dark)
@@ -457,6 +473,10 @@ CandidateStyle parse_candidate_style(const std::wstring& value) noexcept {
     if (lowered == L"column") return CandidateStyle::ColumnList;
     if (lowered == L"flap") return CandidateStyle::SplitFlap;
     if (lowered == L"marker") return CandidateStyle::Highlighter;
+    if (lowered == L"letter") return CandidateStyle::Letter;
+    if (lowered == L"metro") return CandidateStyle::Metro;
+    if (lowered == L"term") return CandidateStyle::Terminal;
+    if (lowered == L"neon") return CandidateStyle::Neon;
     return kDefaultCandidateStyle;
 }
 
@@ -469,13 +489,23 @@ std::wstring candidate_style_to_string(CandidateStyle style) {
         case CandidateStyle::ColumnList: return L"column";
         case CandidateStyle::SplitFlap: return L"flap";
         case CandidateStyle::Highlighter: return L"marker";
+        case CandidateStyle::Letter: return L"letter";
+        case CandidateStyle::Metro: return L"metro";
+        case CandidateStyle::Terminal: return L"term";
+        case CandidateStyle::Neon: return L"neon";
         case CandidateStyle::AdaptiveFlow:
         default: return L"flow";
     }
 }
 
 const wchar_t* candidate_font_family(CandidateFontFace face) noexcept {
-    return face == CandidateFontFace::Numeral ? L"Segoe UI" : L"Microsoft YaHei UI";
+    switch (face) {
+        case CandidateFontFace::Numeral: return L"Segoe UI";
+        case CandidateFontFace::Brush: return L"KaiTi";
+        case CandidateFontFace::Mono: return L"Consolas";
+        case CandidateFontFace::Ui:
+        default: return L"Microsoft YaHei UI";
+    }
 }
 
 std::optional<size_t> candidate_index_at_point(const CandidateLayoutResult& layout, POINT point) noexcept {
@@ -505,6 +535,10 @@ CandidateLayoutResult make_candidate_layout(const CandidateLayoutInput& input) {
         case CandidateStyle::ColumnList: return candidate_styles::layout_column_list(input);
         case CandidateStyle::SplitFlap: return candidate_styles::layout_split_flap(input);
         case CandidateStyle::Highlighter: return candidate_styles::layout_highlighter(input);
+        case CandidateStyle::Letter: return candidate_styles::layout_letter(input);
+        case CandidateStyle::Metro: return candidate_styles::layout_metro(input);
+        case CandidateStyle::Terminal: return candidate_styles::layout_terminal(input);
+        case CandidateStyle::Neon: return candidate_styles::layout_neon(input);
         case CandidateStyle::AdaptiveFlow:
         default: return candidate_styles::layout_adaptive_flow(input);
     }

@@ -233,7 +233,9 @@ function savedFiles(directory, includeSettings = true) {
 // The Appearance preview shows this fixed sample (previewSample in CandidatePreview.tsx).
 const previewPinyin = "sui'bian";
 const previewWords = ['随便', '岁', '随', '碎', '虽', '遂', '穗', '隋', '髓', '祟', '燧', '邃'];
-const candidateStyleOrder = ['rail', 'type', 'glass', 'flow', 'capsule', 'column', 'flap', 'marker'];
+const candidateStyleOrder = ['rail', 'type', 'glass', 'flow', 'capsule', 'column', 'flap', 'marker', 'letter', 'metro', 'term', 'neon'];
+// The gallery's groups of four: two of 经典, one of 创意 (StyleGallery.tsx).
+const candidateStyleGroups = [candidateStyleOrder.slice(0, 4), candidateStyleOrder.slice(4, 8), candidateStyleOrder.slice(8)];
 
 async function waitPreviewCandidates(expected, snapshots) {
   await page.waitForFunction(words => {
@@ -256,9 +258,16 @@ async function styleCardInView(style) {
 async function chooseStyle(style) {
   // Turn to the card's group unless it is the current one, then let the
   // scroll settle before picking the card.
-  const group = Math.floor(candidateStyleOrder.indexOf(style) / 4);
-  const current = await page.locator('.carousel-dots i').evaluateAll(dots => dots.findIndex(dot => dot.classList.contains('on')));
-  if (current !== group) await page.getByRole('button', { name: group > current ? '下一组风格' : '上一组风格', exact: true }).click();
+  const group = candidateStyleGroups.findIndex(items => items.includes(style));
+  for (;;) {
+    const current = await page.locator('.carousel-dots i').evaluateAll(dots => dots.findIndex(dot => dot.classList.contains('on')));
+    if (current === group) break;
+    await page.getByRole('button', { name: group > current ? '下一组风格' : '上一组风格', exact: true }).click();
+    await page.waitForFunction(([from, to]) => {
+      const now = Array.from(document.querySelectorAll('.carousel-dots i')).findIndex(dot => dot.classList.contains('on'));
+      return now !== from && (to > from ? now > from : now < from);
+    }, [current, group]);
+  }
   await page.waitForFunction(value => {
     const card = document.querySelector(`.style-viewport .style-card:has(input[value="${value}"])`);
     const box = card.getBoundingClientRect();
@@ -585,28 +594,39 @@ async function run() {
     await viewport(1160, 800);
     report.pagination = { sample: previewWords, matrix, keyboardClamped: true, previewFilesUnchanged: true };
   });
-  await check('Eight candidate styles: the carousel turns, 更多 shows all, each choice persists for the IME', async () => {
+  await check('Twelve candidate styles in two categories: the carousel turns, 经典 / 创意 jump, 更多 shows all, each choice persists for the IME', async () => {
     await navigate(pages[0]);
     const before = await state();
     const settingsFile = path.join(before.dataDirectory, 'settings.json');
     const previous = page.getByRole('button', { name: '上一组风格', exact: true });
     const next = page.getByRole('button', { name: '下一组风格', exact: true });
-    // Four cards in view, the first group; the arrows turn to the other four.
+    // Four cards in view, the first group; the arrows turn to the next four.
     assert.equal(await page.locator('.style-viewport .style-card').count(), candidateStyleOrder.length);
     const inView = async () => (await Promise.all(candidateStyleOrder.map(styleCardInView))).map((shown, index) => shown ? candidateStyleOrder[index] : null).filter(Boolean);
-    assert.deepEqual(await inView(), candidateStyleOrder.slice(0, 4));
+    const groupInView = async index => {
+      await page.waitForFunction(index => document.querySelectorAll('.carousel-dots i')[index]?.classList.contains('on'), index);
+      await page.waitForFunction(style => {
+        const card = document.querySelector(`.style-viewport .style-card:has(input[value="${style}"])`).getBoundingClientRect();
+        return Math.abs(card.left - document.querySelector('.style-viewport').getBoundingClientRect().left) < 6;
+      }, candidateStyleGroups[index][0]);
+      assert.deepEqual(await inView(), candidateStyleGroups[index]);
+    };
+    const category = name => page.getByRole('group', { name: '风格分类', exact: true }).getByRole('button', { name: new RegExp(`^${name}`) });
+    assert.deepEqual(await inView(), candidateStyleGroups[0]);
     assert.equal(await previous.isDisabled(), true);
+    assert.equal(await category('经典').getAttribute('aria-pressed'), 'true');
     await next.click();
-    await page.waitForFunction(() => document.querySelector('.carousel-dots i:last-child')?.classList.contains('on'));
-    await page.waitForFunction(style => {
-      const card = document.querySelector(`.style-viewport .style-card:has(input[value="${style}"])`).getBoundingClientRect();
-      return Math.abs(card.left - document.querySelector('.style-viewport').getBoundingClientRect().left) < 6;
-    }, candidateStyleOrder[4]);
-    assert.deepEqual(await inView(), candidateStyleOrder.slice(4));
-    assert.equal(await next.isDisabled(), true);
+    await groupInView(1);
     await screenshot('style-carousel-second');
-    await previous.click();
-    await page.waitForFunction(() => document.querySelector('.carousel-dots i:first-child')?.classList.contains('on'));
+    // 创意 turns straight to the creative group; the switch follows the group in view.
+    await category('创意').click();
+    await groupInView(2);
+    assert.equal(await next.isDisabled(), true);
+    assert.equal(await category('创意').getAttribute('aria-pressed'), 'true');
+    assert.equal(await category('经典').getAttribute('aria-pressed'), 'false');
+    await screenshot('style-carousel-creative');
+    await category('经典').click();
+    await groupInView(0);
     const styles = {};
     for (const style of candidateStyleOrder) {
       const saved = await chooseStyle(style);
@@ -626,18 +646,23 @@ async function run() {
     }
     // Column List stacks its rows and keeps the fullest page's height.
     assert.equal(styles.column.arrangement, 'column');
-    for (const style of ['capsule', 'flap', 'marker']) assert.equal(styles[style].arrangement, 'row');
-    // 更多: all eight at once, four to a row; a pick there applies at once.
+    for (const style of ['capsule', 'flap', 'marker', 'letter', 'metro', 'term', 'neon']) assert.equal(styles[style].arrangement, 'row');
+    // 更多: all twelve at once, four to a row, under 经典 and 创意; a pick there applies at once.
     await page.getByRole('button', { name: '更多', exact: true }).click();
     const overview = page.getByRole('dialog', { name: '全部候选框风格', exact: true });
     await overview.waitFor();
     const cards = overview.locator('.style-card');
     assert.equal(await cards.count(), candidateStyleOrder.length);
     const tops = await cards.evaluateAll(elements => elements.map(element => Math.round(element.getBoundingClientRect().top)));
-    assert.equal(new Set(tops.slice(0, 4)).size, 1, 'The first four styles share a row.');
-    assert.equal(new Set(tops.slice(4)).size, 1, 'The last four styles share a row.');
-    assert(tops[4] > tops[0], 'The second four sit below the first.');
-    assert.equal(await overview.locator('.style-card.active input').getAttribute('value'), 'marker');
+    for (const [index, items] of candidateStyleGroups.entries()) {
+      const row = tops.slice(index * 4, index * 4 + items.length);
+      assert.equal(new Set(row).size, 1, `Overview row ${index + 1} does not share one line.`);
+      if (index) assert(row[0] > tops[(index - 1) * 4], `Overview row ${index + 1} is not below the one before.`);
+    }
+    assert.deepEqual(await overview.locator('.overview-heading h3').allTextContents(), ['经典', '创意']);
+    assert.deepEqual(await overview.locator('.overview-section').nth(1).locator('.style-card input').evaluateAll(inputs => inputs.map(input => input.value)),
+      candidateStyleGroups[2], 'The 创意 section holds the creative styles.');
+    assert.equal(await overview.locator('.style-card.active input').getAttribute('value'), candidateStyleOrder.at(-1));
     await screenshot('style-overview');
     await overview.locator('.style-card:has(input[value="glass"])').click();
     await waitState(value => value.settings.candidateStyle === 'glass');

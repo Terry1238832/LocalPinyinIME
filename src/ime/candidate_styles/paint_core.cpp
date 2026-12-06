@@ -15,6 +15,10 @@ void paint_candidate_window(const CandidatePaintContext& context) {
         case CandidateStyle::ColumnList: candidate_styles::paint_column_list(context); break;
         case CandidateStyle::SplitFlap: candidate_styles::paint_split_flap(context); break;
         case CandidateStyle::Highlighter: candidate_styles::paint_highlighter(context); break;
+        case CandidateStyle::Letter: candidate_styles::paint_letter(context); break;
+        case CandidateStyle::Metro: candidate_styles::paint_metro(context); break;
+        case CandidateStyle::Terminal: candidate_styles::paint_terminal(context); break;
+        case CandidateStyle::Neon: candidate_styles::paint_neon(context); break;
         case CandidateStyle::AdaptiveFlow:
         default: candidate_styles::paint_adaptive_flow(context); break;
     }
@@ -30,6 +34,10 @@ RECT candidate_marker_target(const CandidateLayoutResult& layout, std::optional<
         case CandidateStyle::ColumnList: return candidate_styles::marker_column_list(layout, hovered);
         case CandidateStyle::SplitFlap: return candidate_styles::marker_split_flap(layout, hovered);
         case CandidateStyle::Highlighter: return candidate_styles::marker_highlighter(layout, hovered);
+        case CandidateStyle::Letter: return candidate_styles::marker_letter(layout, hovered);
+        case CandidateStyle::Metro: return candidate_styles::marker_metro(layout, hovered);
+        case CandidateStyle::Terminal: return candidate_styles::marker_terminal(layout, hovered);
+        case CandidateStyle::Neon: return candidate_styles::marker_neon(layout, hovered);
         case CandidateStyle::AdaptiveFlow:
         default: return candidate_styles::marker_adaptive_flow(layout, hovered);
     }
@@ -42,7 +50,7 @@ RECT candidate_track_target(const CandidateLayoutResult& layout) {
 
 bool candidate_style_reveals(CandidateStyle style) noexcept {
     return style == CandidateStyle::SplitFlap || style == CandidateStyle::Highlighter ||
-           style == CandidateStyle::AdaptiveFlow;
+           style == CandidateStyle::AdaptiveFlow || style == CandidateStyle::Neon;
 }
 
 ULONGLONG candidate_style_motion_ms(CandidateStyle style) noexcept {

@@ -39,7 +39,9 @@ std::vector<D2D1_POINT_2F> stroke(ModernRenderer& canvas, const RECT& band, floa
     const float height = bottom - top;
     const float right = left + (static_cast<float>(band.right) - left) * std::clamp(reach, 0.0f, 1.0f);
     if (right - left < 2.0f || height < 2.0f) return {};
-    const float slant = height * 0.22f;
+    // The band is a little taller than the glyphs; this slant keeps the
+    // chisel ends in the lead before the word and the trail after it.
+    const float slant = height * 0.16f;
     const float wobble = height * 0.05f;
     const float middle = (left + right) / 2.0f;
     const std::vector<D2D1_POINT_2F> outline{
@@ -162,8 +164,10 @@ CandidateLayoutResult layout_highlighter(const CandidateLayoutInput& input) {
 }
 
 RECT marker_highlighter(const CandidateLayoutResult& layout, std::optional<size_t> hovered) {
-    // The stroke covers most of the word, sitting slightly low as a quick
-    // swipe does.
+    // The stroke covers the whole word, glyph tops included, sitting slightly
+    // low as a quick swipe does. A word only partly under it would be drawn
+    // in two inks, the page's above and the dark one inside, which on dark
+    // paper cuts every glyph in half.
     const CandidateItemLayout* item = hovered ? candidate_paint::item_for(layout, *hovered) : nullptr;
     if (!item) item = candidate_paint::selected_item(layout);
     if (!item) return RECT{};
@@ -172,12 +176,12 @@ RECT marker_highlighter(const CandidateLayoutResult& layout, std::optional<size_
     const int words_right = (std::min)(static_cast<int>(item->text_bounds.left) + item->candidate_text_width_px,
                                        static_cast<int>(item->text_bounds.right));
     // A swipe starts just before the word and trails off past its end.
-    const int lead = (std::max)(1, font / 12);
+    const int lead = (std::max)(1, font / 7);
     const int reach = (std::max)(2, font / 4);
     return RECT{(std::max)(static_cast<int>(item->bounds.left), static_cast<int>(item->text_bounds.left) - lead),
-                center - font * 3 / 10,
+                (std::max)(static_cast<int>(item->bounds.top), center - font * 14 / 25),
                 (std::min)(static_cast<int>(item->bounds.right), words_right + reach),
-                (std::min)(static_cast<int>(item->bounds.bottom), center + font * 9 / 20)};
+                (std::min)(static_cast<int>(item->bounds.bottom), center + font * 3 / 5)};
 }
 
 void paint_highlighter(const CandidatePaintContext& context) {
@@ -198,8 +202,9 @@ void paint_highlighter(const CandidatePaintContext& context) {
                     palette.divider, 1.0f);
     }
 
-    // A near-opaque swipe in both themes; the part of the word under it turns
-    // to dark ink, the rest (above the swipe) stays in the page's ink.
+    // A near-opaque swipe in both themes; the word under it turns to dark ink.
+    // While the stroke draws itself on or glides, the part it has not reached
+    // yet keeps the page's ink.
     constexpr float opacity = 0.86f;
     std::vector<D2D1_POINT_2F> swipe;
     for (const auto& item : layout.items) {

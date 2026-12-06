@@ -168,6 +168,10 @@
 [data-cand-style="flap"] .candidate-word { display: flex; gap: 2px; overflow: visible; }
 .flap-tile { position: relative; display: grid; place-items: center; width: calc(1em + 6px); height: calc(1em + 12px); border-radius: 3px; background: linear-gradient(180deg, var(--cand-surface-top) 50%, var(--cand-inner-edge) 50%); font-weight: 500; line-height: 1; transform-origin: 50% 50%; animation: flap-turn 170ms var(--ease-out) both; }
 .flap-tile::after { content: ""; position: absolute; left: 0; right: 0; top: calc(50% - .5px); height: 1px; background: var(--cand-divider); }
+/* A Latin run ("Windows", "v1.2") shares one tile sized to it; a space is a
+   third of a tile of extra gap, not a blank tile (split_flap.cpp). */
+.flap-tile.run { width: auto; min-width: calc(1em + 6px); padding: 0 5px; white-space: nowrap; }
+.flap-tile.spaced { margin-left: max(2px, calc((1em + 6px) / 3 - 2px)); }
 [data-cand-style="flap"] .preview-candidate:hover .flap-tile { background: linear-gradient(180deg, var(--cand-hover) 50%, var(--cand-pressed) 50%); }
 [data-cand-style="flap"] .preview-candidate.focus .flap-tile { background: linear-gradient(180deg, var(--cand-focus-top) 50%, var(--cand-focus) 50%); color: var(--cand-focus-text); font-weight: 600; }
 [data-cand-style="flap"] .preview-candidate.focus .flap-tile::after { background: var(--cand-focus-edge); }
@@ -189,12 +193,122 @@
 [data-cand-style="marker"] .preview-candidate.focus { font-weight: 500; color: var(--cand-text); }
 [data-cand-style="marker"] .preview-candidate.focus .candidate-number { color: var(--cand-focus-number); }
 [data-cand-style="marker"] .preview-candidate.marked { font-weight: 500; color: var(--cand-text); }
-/* Dark ink only where the stroke covers the word (from a little above its
-   middle down); above the stroke the word keeps the page's ink. */
-[data-cand-style="marker"] .preview-candidate.marked .candidate-word { background: linear-gradient(180deg, var(--cand-text) calc(50% - .3em), var(--cand-focus-text) calc(50% - .3em)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.marker-stroke { position: absolute; z-index: 0; background: var(--cand-focus); opacity: .86; transform: skewX(-14deg); border-radius: 3px 8px 4px 9px / 6px 10px 6px 10px; transition: left 140ms var(--ease-out), width 140ms var(--ease-out); animation: marker-draw 190ms var(--ease-out) both; }
+/* The stroke covers the whole word, so all of it turns to dark ink, darkening
+   as the stroke draws on or glides over it. */
+[data-cand-style="marker"] .preview-candidate.marked .candidate-word { color: var(--cand-focus-text); animation: marker-ink 190ms var(--ease-out) both; }
+@keyframes marker-ink { from { color: var(--cand-text); } }
+.marker-stroke { position: absolute; z-index: 0; background: var(--cand-focus); opacity: .86; transform: skewX(-9deg); border-radius: 3px 8px 4px 9px / 6px 10px 6px 10px; transition: left 140ms var(--ease-out), width 140ms var(--ease-out); animation: marker-draw 190ms var(--ease-out) both; }
 .marker-stroke::after { content: ""; position: absolute; inset: 22% 4% 8% 6%; border-radius: 4px 9px 3px 8px; background: var(--cand-focus); opacity: .35; }
 @keyframes marker-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+/* ── Letter: vertical columns on red-ruled letter paper (letter.cpp) ───────
+   Each candidate is a column read top to bottom, the columns run right to
+   left; the rules carry on across the empty part of the sheet. The current
+   column is a size up in full ink, its number under a vermilion seal. */
+[data-cand-style="letter"].ime-preview { --popup-max: 640px; border-radius: 6px; background: linear-gradient(180deg, var(--cand-surface-top), var(--cand-background)); box-shadow: var(--shadow-md); }
+[data-cand-style="letter"] .palette-query { flex-direction: row-reverse; height: 28px; padding: 2px 12px 0; font-size: 12px; }
+[data-cand-style="letter"] .ime-preview-pinyin { text-align: right; }
+[data-cand-style="letter"] .palette-query .candidate-page-controls { margin-left: 0; }
+[data-cand-style="letter"] .paged-candidate-row { --column: calc(1.15em + 16px); width: auto; margin: 0 12px 12px; padding-bottom: 8px; border-top: 1.5px solid var(--cand-divider); border-bottom: 1.5px solid var(--cand-divider); background: repeating-linear-gradient(270deg, var(--cand-divider) 0 1px, transparent 1px var(--column)); box-shadow: inset 1px 0 0 var(--cand-divider); }
+[data-cand-style="letter"] .paged-candidate-items { flex-direction: row-reverse; align-items: stretch; gap: 0; }
+[data-cand-style="letter"] :is(.candidate-measurements, .focus-measurements) { gap: 0; }
+[data-cand-style="letter"] .preview-candidate { --column: calc(1.15em + 16px); writing-mode: vertical-rl; text-orientation: upright; flex: none; align-items: center; gap: 6px; width: var(--column); max-height: calc(8 * 1.24em + 40px); padding: 6px 0 0; font-family: KaiTi, STKaiti, serif; color: var(--cand-text-muted); }
+[data-cand-style="letter"] .preview-candidate .candidate-number { writing-mode: horizontal-tb; display: grid; place-items: center; width: calc(max(10px, .62em) + 8px); height: calc(max(10px, .62em) + 8px); border-radius: 2px; font: 600 max(10px, .62em)/1 "Segoe UI", sans-serif; color: var(--cand-number); }
+[data-cand-style="letter"] .candidate-word { min-height: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1; letter-spacing: .14em; }
+[data-cand-style="letter"] .preview-candidate.chip:hover { color: var(--cand-text); }
+[data-cand-style="letter"] .preview-candidate.chip:hover .candidate-word { background: var(--cand-hover); }
+[data-cand-style="letter"] .preview-candidate.focus { color: var(--cand-focus-text); }
+[data-cand-style="letter"] .preview-candidate.focus .candidate-word { padding-block: 0 2px; background: var(--cand-chip); font-size: 1.15em; letter-spacing: .08em; }
+[data-cand-style="letter"] .preview-candidate.focus .candidate-number { background: linear-gradient(180deg, var(--cand-focus-top), var(--cand-focus)); box-shadow: inset 0 0 0 1px var(--cand-focus-edge); color: var(--cand-focus-number); }
+
+/* ── Metro: a line map above a train door (metro.cpp) ─────────────────────
+   The pinyin is the line's badge; the candidates are stations, ringed
+   circles with their names below. The train stands at the current station,
+   the stretch it has passed is grey; the line runs on toward the next page
+   or ends at its terminus. */
+[data-cand-style="metro"].ime-preview { --popup-max: 760px; border-radius: 8px; background: linear-gradient(180deg, var(--cand-surface-top), var(--cand-background)); box-shadow: var(--shadow-md); }
+[data-cand-style="metro"] .paged-candidates { display: flex; align-items: flex-start; padding: 12px 14px 8px; }
+[data-cand-style="metro"] .palette-query { display: contents; font-size: 13px; }
+[data-cand-style="metro"] .ime-preview-pinyin { flex: none; max-width: 180px; height: 26px; padding: 0 9px; border-radius: 5px; background: linear-gradient(180deg, var(--cand-focus-top), var(--cand-focus-bar)); color: var(--cand-composition); font-weight: 600; line-height: 26px; }
+[data-cand-style="metro"] .paged-candidate-row { order: 1; flex: 1 1 auto; width: auto; min-width: 0; margin-left: 10px; }
+/* From the badge to the first station: travelled. */
+[data-cand-style="metro"] .paged-candidate-row::before { content: ""; position: absolute; left: -12px; width: 12px; top: 10.5px; height: 5px; background: var(--cand-divider); }
+[data-cand-style="metro"] .palette-query .candidate-page-controls { order: 2; margin: 2px 0 0 8px; }
+[data-cand-style="metro"] .paged-candidate-items { align-items: flex-start; gap: 0; }
+[data-cand-style="metro"] :is(.candidate-measurements, .focus-measurements) { gap: 0; }
+[data-cand-style="metro"] .preview-candidate { position: relative; flex: none; flex-direction: column; align-items: center; gap: 5px; min-width: 40px; padding: 2px 8px 0; color: var(--cand-text); }
+[data-cand-style="metro"] .preview-candidate::before { content: ""; position: absolute; left: 0; right: 0; top: 10.5px; height: 5px; background: var(--cand-focus-bar); }
+[data-cand-style="metro"] .preview-candidate.focus::before { background: linear-gradient(90deg, var(--cand-divider) 50%, var(--cand-focus-bar) 50%); }
+[data-cand-style="metro"] .preview-candidate .candidate-number { position: relative; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--cand-chip); box-shadow: inset 0 0 0 2.5px var(--cand-chip-edge); font: 600 max(10px, .62em)/1 "Segoe UI", sans-serif; color: var(--cand-number); transition: box-shadow var(--dur-fast); }
+[data-cand-style="metro"] .preview-candidate.chip:hover .candidate-number { box-shadow: inset 0 0 0 2.5px var(--cand-chip-edge), 0 0 0 4px var(--cand-hover); }
+[data-cand-style="metro"] .candidate-word { line-height: 1.25; white-space: nowrap; }
+[data-cand-style="metro"] .preview-candidate.focus .candidate-number { width: 28px; height: 28px; margin: -3px 0; background: var(--cand-focus); box-shadow: 0 0 0 1px var(--cand-focus-edge), 0 2px 6px -2px rgba(0, 0, 0, .35); color: var(--cand-focus-number); font-weight: 700; }
+[data-cand-style="metro"] .preview-candidate.focus .candidate-word { font-weight: 600; color: var(--cand-focus-text); }
+/* The line's end: a terminus bar, or a chevron when more pages follow. */
+[data-cand-style="metro"] .preview-candidate:last-child::after { content: ""; position: absolute; right: 0; top: 6px; width: 3px; height: 14px; border-radius: 1px; background: var(--cand-focus-bar); }
+[data-cand-style="metro"] .paged-candidate-row[data-more] .preview-candidate:last-child::after { right: 1px; top: 8.5px; width: 7px; height: 7px; border-radius: 0; background: none; border-top: 2px solid var(--cand-focus-bar); border-right: 2px solid var(--cand-focus-bar); transform: rotate(45deg); }
+
+/* ── Terminal: a shell session in one monospaced face (terminal.cpp) ──────
+   A prompt, the pinyin and a block cursor; the candidates a numbered menu,
+   the current one in reverse video. Dark: phosphor with scanlines. Light: a
+   greenbar printout with tractor-feed holes along both edges. */
+[data-cand-style="term"].ime-preview { border-radius: 6px; box-shadow: var(--shadow-md); }
+[data-cand-style="term"] .paged-candidates { padding: 0 12px 8px; font-family: Consolas, "Microsoft YaHei UI", monospace; }
+[data-cand-style="term"] .palette-query { height: 30px; padding: 2px 8px 0 14px; font: 14px/1 Consolas, "Microsoft YaHei UI", monospace; }
+[data-cand-style="term"] .palette-query::before { content: "\276F"; flex: none; margin-right: 2px; font-weight: 700; color: var(--cand-mark); }
+[data-cand-style="term"] .ime-preview-pinyin { letter-spacing: 0; }
+[data-cand-style="term"] .ime-caret { width: .55em; height: 1.16em; margin-left: 1px; border-radius: 0; }
+[data-cand-style="term"] .paged-candidate-row { padding: 7px 8px; background: var(--cand-chip); }
+[data-cand-style="term"] .paged-candidate-items { gap: 8px; }
+[data-cand-style="term"] :is(.candidate-measurements, .focus-measurements) { gap: 8px; }
+[data-cand-style="term"] .preview-candidate { flex: none; gap: .55em; height: calc(1.5em + 6px); padding: 0 6px; color: var(--cand-text-muted); }
+[data-cand-style="term"] .preview-candidate .candidate-number { font-size: .9em; color: var(--cand-number); }
+[data-cand-style="term"] .preview-candidate.chip:hover { background: var(--cand-hover); }
+[data-cand-style="term"] .preview-candidate.focus { background: var(--cand-focus); color: var(--cand-focus-text); }
+[data-cand-style="term"] .preview-candidate.focus .candidate-number { color: var(--cand-focus-number); }
+/* The phosphor screen: text blooms a little, the block glows into the glass,
+   scanlines run across it all. */
+:root[data-theme="dark"] [data-cand-style="term"].ime-preview { background: linear-gradient(180deg, var(--cand-surface-top), var(--cand-background)); }
+:root[data-theme="dark"] [data-cand-style="term"] .preview-candidate { text-shadow: 0 0 3px color-mix(in srgb, currentColor 45%, transparent); }
+:root[data-theme="dark"] [data-cand-style="term"] .preview-candidate.focus { text-shadow: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--cand-focus) 24%, transparent), 0 0 0 5px color-mix(in srgb, var(--cand-focus) 12%, transparent); }
+:root[data-theme="dark"] [data-cand-style="term"].ime-preview::after,
+:root[data-theme="dark"] .style-thumb[data-cand-style="term"]:not([data-cand-tone]) .thumb-panel::after,
+.style-thumb[data-cand-style="term"][data-cand-tone="dark"] .thumb-panel::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(180deg, transparent 0 2px, color-mix(in srgb, var(--cand-divider) 35%, transparent) 2px 3px); }
+/* The printout: a punched hole every 12 px in each tractor strip, and the
+   perforation beside it. */
+:root:not([data-theme="dark"]) [data-cand-style="term"].ime-preview {
+  background:
+    radial-gradient(circle, var(--cand-divider) 2.6px, transparent 3.1px) left 0 center / 12px 12px repeat-y,
+    radial-gradient(circle, var(--cand-divider) 2.6px, transparent 3.1px) right 0 center / 12px 12px repeat-y,
+    linear-gradient(var(--cand-chip-edge) 50%, transparent 0) left 12px top 0 / 1px 5px repeat-y,
+    linear-gradient(var(--cand-chip-edge) 50%, transparent 0) right 12px top 0 / 1px 5px repeat-y,
+    var(--cand-background); }
+
+/* ── Neon: signs on a brick wall (neon.cpp) ───────────────────────────────
+   Only the current choice is lit: a bright core, a glow, light spilling on
+   the wall. It fades up when it changes, never flashing; the candidate under
+   the pointer warms to half light. */
+[data-cand-style="neon"].ime-preview { border-radius: 4px; box-shadow: var(--shadow-md);
+  background:
+    linear-gradient(var(--cand-divider) 1px, transparent 0) 0 0 / 100% 11px,
+    conic-gradient(at 1px 50%, transparent 0 270deg, var(--cand-chip-edge) 0) 0 0 / 29px 22px,
+    conic-gradient(at 1px 50%, transparent 0 270deg, var(--cand-chip-edge) 0) 14.5px 11px / 29px 22px,
+    linear-gradient(180deg, var(--cand-surface-top), var(--cand-background)); }
+[data-cand-style="neon"] .palette-query { height: 28px; padding: 3px 10px 0 24px; font-size: 13px; }
+:root[data-theme="dark"] [data-cand-style="neon"] .ime-pinyin-run { text-shadow: 0 0 1px var(--cand-composition), 0 0 4px color-mix(in srgb, var(--cand-composition) 45%, transparent); }
+[data-cand-style="neon"] .paged-candidate-row { padding: 0 16px 6px; }
+[data-cand-style="neon"] .paged-candidate-items { gap: 10px; }
+[data-cand-style="neon"] :is(.candidate-measurements, .focus-measurements) { gap: 10px; }
+[data-cand-style="neon"] .preview-candidate { position: relative; isolation: isolate; flex: none; gap: 4px; height: calc(1em + 22px); padding: 0 8px; color: var(--cand-text-muted); font-weight: 300; transition: color var(--dur-fast), text-shadow var(--dur-fast); }
+[data-cand-style="neon"] .preview-candidate .candidate-number { font-size: max(10px, .62em); font-weight: 400; color: var(--cand-number); }
+[data-cand-style="neon"] .preview-candidate.chip:hover { color: color-mix(in srgb, var(--cand-text-muted) 50%, var(--cand-focus-text)); text-shadow: 0 0 3px color-mix(in srgb, var(--cand-focus) 50%, transparent); }
+[data-cand-style="neon"] .preview-candidate.focus { color: var(--cand-focus-text); font-weight: 400;
+  text-shadow: 0 0 1px var(--cand-focus), 0 0 4px var(--cand-focus), 0 0 9px color-mix(in srgb, var(--cand-focus) 65%, transparent), 0 0 18px color-mix(in srgb, var(--cand-focus) 35%, transparent);
+  animation: neon-ignite 200ms ease-in-out both; }
+[data-cand-style="neon"] .preview-candidate.focus::before { content: ""; position: absolute; z-index: -1; inset: -4px -14px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--cand-focus) 18%, transparent), transparent); animation: neon-halo 200ms ease-in-out both; }
+[data-cand-style="neon"] .preview-candidate.focus .candidate-number { color: var(--cand-focus-number); text-shadow: 0 0 3px color-mix(in srgb, var(--cand-focus-number) 50%, transparent); }
+@keyframes neon-ignite { from { color: var(--cand-text-muted); text-shadow: none; } }
+@keyframes neon-halo { from { opacity: 0; } }
 
 /* ── Style gallery on the Appearance page ───────────────────────────────
    Four cards at a time; the arrows beside them turn to the next four, and
@@ -203,6 +317,15 @@
 .gallery-head { display: flex; align-items: center; gap: 6px; margin: 0 2px 10px; }
 .gallery-head h2 { font-size: var(--size-title-sm); font-weight: 600; color: var(--text); }
 .gallery-more { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; padding: 0 6px 0 10px; }
+/* 经典 / 创意: turns the carousel to the category's first group; the group in
+   view decides which one is pressed. */
+.gallery-categories { display: inline-flex; gap: 2px; margin-left: 10px; padding: 2px; border-radius: var(--radius-pill); background: var(--fill-hover); }
+.gallery-category { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-2); font-size: var(--size-body-sm); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast); }
+.gallery-category span { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.gallery-category:hover { color: var(--text); }
+.gallery-category[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-xs); }
+.gallery-category:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+.gallery-detail-group h3 { margin: 10px 0 4px; font-size: var(--size-body-sm); font-weight: 600; color: var(--text); }
 .style-carousel { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .carousel-arrow { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text-2); box-shadow: var(--shadow-xs); cursor: pointer; transition: color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast), opacity var(--dur-fast); }
 .carousel-arrow:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); box-shadow: var(--shadow-sm); }
@@ -235,6 +358,10 @@
 /* 更多: every style at once, four to a row. */
 .modal-gallery { width: min(1040px, 100%); }
 .modal-gallery .modal-body { overflow-y: auto; padding-top: 14px; }
+.overview-section + .overview-section { margin-top: 22px; }
+.overview-heading { display: flex; align-items: baseline; gap: 10px; margin: 0 2px 10px; }
+.overview-heading h3 { font-size: var(--size-body); font-weight: 600; color: var(--text); }
+.overview-heading p { font-size: var(--size-caption); color: var(--text-3); }
 .style-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 2px; }
 @media (max-width: 760px) {
   .style-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -305,8 +432,44 @@
 [data-cand-style="marker"] .thumb-panel { border-radius: 7px; }
 [data-cand-style="marker"] .thumb-row { padding-bottom: 4px; border-bottom: 1px solid var(--cand-divider); }
 [data-cand-style="marker"] .thumb-word.on { position: relative; isolation: isolate; font-weight: 500; color: var(--cand-text); }
-[data-cand-style="marker"] .thumb-ink { font-style: normal; background: linear-gradient(180deg, var(--cand-text) 30%, var(--cand-focus-text) 30%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-[data-cand-style="marker"] .thumb-word.on::before { content: ""; position: absolute; z-index: -1; left: 6px; right: -3px; top: 30%; bottom: -3px; border-radius: 2px 6px 3px 7px; background: var(--cand-focus); opacity: .86; transform: skewX(-14deg); }
+[data-cand-style="marker"] .thumb-ink { font-style: normal; color: var(--cand-focus-text); }
+[data-cand-style="marker"] .thumb-word.on::before { content: ""; position: absolute; z-index: -1; left: 5px; right: -3px; top: -1px; bottom: -3px; border-radius: 2px 6px 3px 7px; background: var(--cand-focus); opacity: .86; transform: skewX(-14deg); }
+/* Letter: columns right to left, the current one under a seal */
+[data-cand-style="letter"] .thumb-panel { gap: 4px; padding: 5px 8px 6px; border-radius: 4px; background: linear-gradient(180deg, var(--cand-surface-top), var(--cand-background)); }
+[data-cand-style="letter"] .thumb-query { justify-content: flex-end; }
+[data-cand-style="letter"] .thumb-row { flex-direction: row-reverse; align-items: stretch; gap: 0; border: 1px solid var(--cand-divider); border-width: 1px 0 1px 1px; }
+[data-cand-style="letter"] .thumb-word { writing-mode: vertical-rl; text-orientation: upright; align-items: center; gap: 3px; width: 19px; padding: 3px 0 4px; border-right: 1px solid var(--cand-divider); font: 11.5px/1 KaiTi, STKaiti, serif; letter-spacing: 1px; }
+[data-cand-style="letter"] .thumb-word small { writing-mode: horizontal-tb; display: grid; place-items: center; width: 10px; height: 10px; border-radius: 1.5px; font: 600 7px/1 "Segoe UI", sans-serif; }
+[data-cand-style="letter"] .thumb-word.on { font-size: 13px; background: var(--cand-chip); }
+[data-cand-style="letter"] .thumb-word.on small { background: var(--cand-focus); color: var(--cand-focus-number); }
+/* Metro: the badge, the line, the train at the first station */
+[data-cand-style="metro"] .thumb-panel { flex-direction: row; align-items: flex-start; gap: 6px; padding: 8px 9px 7px; border-radius: 6px; }
+[data-cand-style="metro"] .thumb-query { height: 14px; padding: 0 5px; border-radius: 3px; background: var(--cand-focus-bar); color: var(--cand-composition); font-weight: 600; font-size: 8.5px; }
+[data-cand-style="metro"] .thumb-row { position: relative; align-items: flex-start; gap: 0; }
+[data-cand-style="metro"] .thumb-row::before { content: ""; position: absolute; left: -6px; right: 0; top: 5.5px; height: 3px; background: linear-gradient(90deg, var(--cand-divider) 0 22px, var(--cand-focus-bar) 22px); }
+[data-cand-style="metro"] .thumb-word { position: relative; flex-direction: column; align-items: center; gap: 4px; padding: 0 5px; font-size: 11px; color: var(--cand-text); }
+[data-cand-style="metro"] .thumb-word small { display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--cand-chip); box-shadow: inset 0 0 0 1.5px var(--cand-chip-edge); font: 600 7px/1 "Segoe UI", sans-serif; }
+[data-cand-style="metro"] .thumb-word.on { font-weight: 700; }
+[data-cand-style="metro"] .thumb-word.on small { width: 17px; height: 17px; margin: -1.5px 0; background: var(--cand-focus); box-shadow: none; }
+/* Terminal: prompt, block cursor, reverse video */
+[data-cand-style="term"] .thumb-panel { position: relative; padding: 6px 9px 7px; border-radius: 4px; font-family: Consolas, "Microsoft YaHei UI", monospace; }
+[data-cand-style="term"] .thumb-query { gap: 3px; font-family: Consolas, monospace; }
+[data-cand-style="term"] .thumb-query::before { content: "\276F"; font-weight: 700; color: var(--cand-mark); }
+[data-cand-style="term"] .thumb-query i { width: 5px; height: 10px; margin-left: -2px; }
+[data-cand-style="term"] .thumb-row { gap: 3px; margin: 0 -4px; padding: 3px 4px; background: var(--cand-chip); }
+[data-cand-style="term"] .thumb-word { gap: 3px; padding: 2px 3px; font-size: 12px; }
+[data-cand-style="term"] .thumb-word small { font: 8px/1 Consolas, monospace; }
+[data-cand-style="term"] .thumb-word.on { background: var(--cand-focus); }
+/* Neon: one lit sign on the wall */
+[data-cand-style="neon"] .thumb-panel { border-radius: 3px;
+  background:
+    linear-gradient(var(--cand-divider) 1px, transparent 0) 0 0 / 100% 8px,
+    conic-gradient(at 1px 50%, transparent 0 270deg, var(--cand-chip-edge) 0) 0 0 / 21px 16px,
+    conic-gradient(at 1px 50%, transparent 0 270deg, var(--cand-chip-edge) 0) 10.5px 8px / 21px 16px,
+    var(--cand-background); }
+[data-cand-style="neon"] .thumb-row { gap: 6px; }
+[data-cand-style="neon"] .thumb-word { font-weight: 300; }
+[data-cand-style="neon"] .thumb-word.on { font-weight: 400; text-shadow: 0 0 1px var(--cand-focus), 0 0 3px var(--cand-focus), 0 0 7px color-mix(in srgb, var(--cand-focus) 60%, transparent); }
 /* Theme swatches show the chosen style in each theme, smaller. */
 .swatch-art .style-thumb { height: 100%; border-radius: 0; }
 .swatch-art .thumb-panel { zoom: .62; }
