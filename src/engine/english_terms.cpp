@@ -59,9 +59,9 @@ const EnglishTerms::Term* EnglishTerms::find(const std::wstring& key) const {
 }
 
 void EnglishTerms::matches_at(const std::wstring& input, size_t offset,
-                              std::vector<std::pair<size_t, const Term*>>& out) const {
+                              std::vector<std::pair<size_t, const Term*>>& out, bool short_keys) const {
     out.clear();
-    for (size_t length = 3; length <= max_key_length_ && offset + length <= input.size(); ++length) {
+    for (size_t length = short_keys ? 2 : 3; length <= max_key_length_ && offset + length <= input.size(); ++length) {
         const auto found = terms_.find(input.substr(offset, length));
         if (found != terms_.end() && !found->second.pinyin_like) out.emplace_back(length, &found->second);
     }
@@ -74,6 +74,14 @@ bool EnglishTerms::occurs_in(const std::wstring& input) const {
         if (!found.empty()) return true;
     }
     return false;
+}
+
+bool EnglishTerms::starts_with_term(const std::wstring& input, int weight) const {
+    std::vector<std::pair<size_t, const Term*>> found;
+    matches_at(input, 0, found, true);
+    return std::any_of(found.begin(), found.end(), [&](const auto& match) {
+        return match.second->weight >= weight && match.first < input.size() && reads_as_pinyin(input.substr(match.first));
+    });
 }
 
 std::vector<const EnglishTerms::Term*> EnglishTerms::completions(const std::wstring& prefix) const {

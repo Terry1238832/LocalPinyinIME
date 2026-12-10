@@ -22,7 +22,7 @@ const wchar_t* neighbors_of(wchar_t key) {
     }
 }
 
-constexpr int kSwapCost = 300;
+constexpr int kSwapCost = kSlipSwapCost;
 constexpr int kDoubledKeyCost = 250;
 constexpr int kNeighborExtraCost = 300;
 constexpr int kExtraCost = 450;
@@ -110,6 +110,51 @@ std::vector<SpellingCorrection> spelling_corrections_near(const std::wstring& in
 
 std::vector<SpellingCorrection> spelling_corrections(const std::wstring& input, bool broad) {
     return spelling_corrections_near(input, 0, input.size(), broad);
+}
+
+std::vector<SpellingCorrection> slip_typings(const std::wstring& intended) {
+    std::unordered_map<std::wstring, int> best;
+    const auto add = [&](std::wstring typed, int cost) {
+        if (typed.empty() || typed == intended) return;
+        auto [it, inserted] = best.try_emplace(std::move(typed), cost);
+        if (!inserted) it->second = std::min(it->second, cost);
+    };
+    const size_t size = intended.size();
+    // An extra key at `index` of what was typed (the inverse of dropping it).
+    for (size_t index = 0; index <= size; ++index) {
+        for (wchar_t letter = L'a'; letter <= L'z'; ++letter) {
+            const std::wstring typed = intended.substr(0, index) + letter + intended.substr(index);
+            if (fuzzy_insertion_or_deletion(typed, index, letter)) continue;
+            const wchar_t before = index > 0 ? typed[index - 1] : 0;
+            const wchar_t after = index + 1 < typed.size() ? typed[index + 1] : 0;
+            add(typed, letter == before || letter == after ? kDoubledKeyCost
+                     : keyboard_neighbors(letter, before) || keyboard_neighbors(letter, after) ? kNeighborExtraCost
+                     : kExtraCost);
+        }
+    }
+    for (size_t index = 0; index < size; ++index) {
+        // Two keys swapped.
+        if (index + 1 < size && intended[index] != intended[index + 1]) {
+            auto swapped = intended;
+            std::swap(swapped[index], swapped[index + 1]);
+            add(std::move(swapped), kSwapCost);
+        }
+        // A neighbouring key hit instead.
+        for (const wchar_t* list = neighbors_of(intended[index]); *list; ++list) {
+            if (fuzzy_substitution(*list, intended[index])) continue;
+            auto replaced = intended;
+            replaced[index] = *list;
+            add(std::move(replaced), kNeighborCost);
+        }
+        // A key missed.
+        const std::wstring typed = intended.substr(0, index) + intended.substr(index + 1);
+        if (!fuzzy_insertion_or_deletion(typed, index, intended[index]))
+            add(typed, vowel(intended[index]) ? kMissingVowelCost : kMissingCost);
+    }
+    std::vector<SpellingCorrection> result;
+    result.reserve(best.size());
+    for (auto& [typed, cost] : best) result.push_back({typed, cost});
+    return result;
 }
 
 }  // namespace localpinyin

@@ -44,7 +44,7 @@ bool DomainLexicon::load(const std::wstring& directory, unsigned mask) {
     return !words_.empty();
 }
 
-void DomainLexicon::apply(const std::wstring& pinyin, std::vector<Candidate>& candidates) const {
+void DomainLexicon::apply(const std::wstring& pinyin, std::vector<Candidate>& candidates, int lift) const {
     if (words_.empty()) return;
     const auto found = words_.find(pinyin);
     if (found == words_.end()) return;
@@ -52,12 +52,14 @@ void DomainLexicon::apply(const std::wstring& pinyin, std::vector<Candidate>& ca
         auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate& candidate) {
             return candidate.text == word;
         });
-        const int floor = word.size() == 1 ? kCharacterFrequency : kWordFrequency;
+        int floor = word.size() == 1 ? kCharacterFrequency : kWordFrequency;
         if (it == candidates.end()) {
             candidates.push_back(Candidate{word, floor, 0});
             it = std::prev(candidates.end());
         } else if (it->is_user_lexicon_entry) {
             continue;
+        } else if (lift >= 0) {
+            floor = std::min(floor, it->base_score + lift);
         }
         it->base_score = std::max(it->base_score, floor);
         if (it->decoding_frequency > 0) it->decoding_frequency = std::max(it->decoding_frequency, floor);

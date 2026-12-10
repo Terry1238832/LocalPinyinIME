@@ -29,7 +29,9 @@ public:
     // Raises the chosen words among `candidates` for `pinyin` (adding those
     // the dictionary lacks) and marks them as scene words. Explicit personal
     // lexicon scores are kept.
-    void apply(const std::wstring& pinyin, std::vector<Candidate>& candidates) const;
+    // With `lift` of 0 or more, a word the dictionary has is raised by at
+    // most that much (still not past the floor).
+    void apply(const std::wstring& pinyin, std::vector<Candidate>& candidates, int lift = -1) const;
     // The words of one pack file, in file order, for display.
     static std::vector<std::pair<std::wstring, std::wstring>> read_pack(const std::wstring& path);
 

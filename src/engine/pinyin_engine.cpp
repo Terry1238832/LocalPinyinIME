@@ -40,7 +40,6 @@ constexpr int kFuzzyPenalty = 600;
 // A word of a chosen usage scene as a sentence token. Enough to lift an
 // everyday word the news-heavy context model underrates (其实 after 题), not
 // enough to override clear context (直到 stays 直到 with 知道 chosen).
-constexpr int kDomainBonus = 1000;
 // A phrase the user built from separately chosen pieces reads as a common
 // word wherever its pinyin appears.
 constexpr int kLearnedPhraseFrequency = 9000;
@@ -151,6 +150,60 @@ struct ScoreWeights {
     int tail_slip_word = 600;
     int tail_slip_frequency = 8000;
     int tail_slip_reading = 0;
+    // A slip inside a sentence: the input is also decoded with one slip
+    // undone anywhere in it (typo_correction.h), each corrected word costing
+    // slip_penalty plus slip_cost times the slip's cost; the best
+    // slip_readings sentences compete with the literal readings. 0 off.
+    int slip_penalty = 3000;
+    double slip_cost = 1.0;
+    size_t slip_readings = 3;
+    // More when the input as typed is already spelled syllables throughout,
+    // or spelled syllables and then initials read as such (zhaods, 找的是).
+    // At 8000 spelled (with slip_word 6000), 7 of 19,500 full-pinyin
+    // sentences took a commoner phrase one key away (红瓶 公平, 跑是 老师);
+    // 12000 kept them all, for 2 of 6 points on short slips and 4 of 19 on
+    // long ones. 3000 tail took zhaods.
+    int slip_spelled = 12000;
+    int slip_tail = 10000;
+    // While the last letters may be a syllable still being typed (renn may
+    // become renneng): this much more, or 0 for no slip reading at all.
+    int slip_typing = 6000;
+    // A slip continues the best slip_paths spelled readings before it, with
+    // the slip_span likeliest words of the corrected key (for speed). Without
+    // these limits a full sentence took 3x as long (heldout 80 -> 290 ms);
+    // without the frequency floor, 4 more points on long slips cost 30% more
+    // time and took 宽哥 for 看个.
+    size_t slip_paths = 4;
+    size_t slip_span = 8;
+    size_t slip_beam = 8;
+    // More for a slip inside letters that already spell a lexicon word of
+    // two or more syllables (gunshi is 滚石, not 故事 one key away): 13 of 27
+    // full-pinyin sentences the slips took back, for 1 point on long slips.
+    int slip_word = 6000;
+    // Readings of each span after the slip (span_candidates when literal):
+    // 48 took 1.6 ms more a keystroke for 5 of 2134 long slips.
+    size_t slip_continue_span = 16;
+    // Only keys with a word at least this common are read through a slip.
+    int slip_frequency = 8000;
+    // Learned choices inside a longer input only where its letters part as
+    // they did when chosen (ends_in_initial, runs of one letter).
+    bool learned_parts = true;
+    // A scene word's bonus as a sentence token; a scene's single character
+    // only when typed alone.
+    int domain_bonus = 1000;
+    bool scene_single_whole = true;
+    // How far a scene lifts a word the dictionary has, at most to the scene
+    // floor (-1: to the floor).
+    int domain_lift = -1;
+    // Words that read the last syllable with a g still to come (enhen,
+    // 嗯哼), after the typed reading (0 off). 3000 put 买房 over 买饭 and
+    // 希望 over 洗碗 (13 of 9,831 cases ending in -an, -en, -in); 6000
+    // lost 2 (多产 to 多长) for 5 slips (difan 地方, zenmeyan 怎么样);
+    // 8000 kept none of the 5.
+    int nasal_completion = 6000;
+    // Two-letter English terms of at least this weight (0 off) at the start,
+    // before whole syllables (okya, OK呀): OK, ID, UI, IP, HR, not hi or no.
+    int english_short = 75;
     // Traditional-only characters rank after every simplified candidate.
     bool demote_traditional = true;
     // Inside a word of recent_words_zh.tsv, each character after the first
@@ -293,7 +346,8 @@ struct SegmentPath {
     unsigned long long floored = 0;
 };
 
-void prune_paths(std::vector<SegmentPath>& paths) {
+void prune_paths(std::vector<SegmentPath>& paths, size_t beam = 0) {
+    if (beam == 0) beam = weights().beam;
     std::stable_sort(paths.begin(), paths.end(), [](const auto& left, const auto& right) {
         return left.score != right.score ? left.score > right.score : left.segment_count < right.segment_count;
     });
@@ -305,7 +359,7 @@ void prune_paths(std::vector<SegmentPath>& paths) {
         // 4gram transitions; preserve different states before widening ties.
         if (state_counts[tail]++ >= 2) continue;
         kept.push_back(std::move(path));
-        if (kept.size() == weights().beam) break;
+        if (kept.size() == beam) break;
     }
     paths = std::move(kept);
 }
@@ -341,6 +395,15 @@ struct DecodeOptions {
     const PhraseCounts* chunk_counts = nullptr;
     // Non-null: words newer than the language models' text (word_floor).
     const std::unordered_set<std::wstring>* recent = nullptr;
+    // Non-null: slip mode. The lattice holds only readings with one slip
+    // undone; a slip continues these spelled readings (the literal lattice).
+    const std::vector<std::vector<SegmentPath>>* slip_from = nullptr;
+    // With english: two-letter terms too (ok in okya, OK呀).
+    bool english_short = false;
+    // Non-null: readings with a g still to come at the end (enhen, 嗯哼) go
+    // here, apart from the lattice, which they would otherwise make read the
+    // whole input (julen as 剧冷 hid the trailing initial, 剧了呢).
+    std::vector<SegmentPath>* completed = nullptr;
 };
 
 int word_bonus(const DecodeOptions& options, const SegmentPath& path, const std::wstring& word, bool ends_input) {
@@ -383,6 +446,17 @@ void demote_traditional(std::vector<Candidate>& candidates) {
     });
 }
 
+// Whether a key ends in an initial alone (h in enh, d), not in a syllable.
+bool ends_in_initial(const std::wstring& key) {
+    for (size_t size = 1; size <= 6 && size <= key.size(); ++size)
+        if (Dictionary::is_syllable(key.substr(key.size() - size))) return false;
+    return !key.empty();
+}
+
+bool is_vowel(wchar_t letter) {
+    return letter == L'a' || letter == L'e' || letter == L'i' || letter == L'o' || letter == L'u' || letter == L'v';
+}
+
 // The readings of interjections without a vowel: n, ng (嗯), m (呒), hm, hng.
 bool interjection_key(const std::wstring& key) {
     return !key.empty() && key.size() <= 3 &&
@@ -394,11 +468,13 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                                            const ParsedInput& input, const std::wstring& preceding,
                                            const DecodeOptions& options = {}, const DecodeReuse& reuse = {}) {
     const auto& pinyin = input.pinyin;
+    // The slip lattice keeps fewer readings at each position (for speed).
+    const size_t beam = options.slip_from ? std::min(weights().beam, weights().slip_beam) : weights().beam;
     std::vector<std::vector<SegmentPath>> dp(pinyin.size() + 1);
     const size_t stable = reuse.lattice && !options.english ? std::min(reuse.stable, pinyin.size()) : 0;
     for (size_t position = 0; position <= stable && reuse.lattice && position < reuse.lattice->size(); ++position) dp[position] = (*reuse.lattice)[position];
-    if (stable == 0) dp[0].assign(1, SegmentPath{});
-    if (options.words && stable == 0) {
+    if (stable == 0 && !options.slip_from) dp[0].assign(1, SegmentPath{});
+    if (options.words && stable == 0 && !options.slip_from) {
         auto& start = dp[0].back();
         start.last_word = options.words->previous_word(preceding);
         if (!start.last_word.empty())
@@ -413,42 +489,53 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
         }
     }
     for (size_t boundary : input.boundaries) split_penalties[boundary] = 0;
+    // The letters of the last syllable when it takes a g (hen, heng; yin,
+    // ying), the longest such (len, not en); 0 when not. Not when the input
+    // as typed is a word (qian is 钱, not 强).
+    size_t nasal_last = 0;
+    if (options.completed && weights().nasal_completion > 0 && !pinyin.empty() && pinyin.back() == L'n' &&
+        !dictionary.has_key(pinyin) &&
+        std::find(input.boundaries.begin(), input.boundaries.end(), pinyin.size()) == input.boundaries.end()) {
+        for (size_t size = 2; size <= 5 && size <= pinyin.size(); ++size) {
+            const auto last = pinyin.substr(pinyin.size() - size);
+            if (Dictionary::is_syllable(last) && Dictionary::is_syllable(last + L'g')) nasal_last = size;
+        }
+    }
 
     for (size_t offset = 0; offset < pinyin.size(); ++offset) {
-        if (dp[offset].empty()) {
+        // Slip mode: the spelled readings here, which a slip may continue.
+        const std::vector<SegmentPath>* slip_sources =
+            options.slip_from && offset < options.slip_from->size() && !(*options.slip_from)[offset].empty() ? &(*options.slip_from)[offset] : nullptr;
+        if (dp[offset].empty() && !slip_sources) {
             continue;
         }
         // Copied positions are already pruned; from them, only words that
         // end after the copied part add anything.
         const size_t first_new_end = offset < stable ? stable + 1 : 0;
-        if (offset >= stable) prune_paths(dp[offset]);
+        if (offset >= stable) prune_paths(dp[offset], beam);
 
-        // Literal keys, then keys that use fuzzy partners (a small penalty).
-        std::vector<std::pair<std::wstring, size_t>> parts;
-        for (auto& key : dictionary.matching_pinyins_at(pinyin, offset)) {
-            const size_t length = key.size();
-            // 嗯 (n, ng) and 呒 (m) only when typed alone: inside a sentence a
-            // lone n or m is the start of the next syllable (nihaom, 你好吗).
-            if (interjection_key(key) && (offset != 0 || length != pinyin.size())) continue;
-            parts.emplace_back(std::move(key), length);
-        }
-        // Learned phrases (造词) whose pinyin is not a dictionary key.
-        for (auto& key : learning.phrase_keys_at(pinyin, offset)) {
-            if (std::none_of(parts.begin(), parts.end(), [&](const auto& part) { return part.first == key; })) {
-                const size_t length = key.size();
-                parts.emplace_back(std::move(key), length);
-            }
-        }
-        const size_t literal_parts = parts.size();
-        for (auto& match : dictionary.fuzzy_matches_at(pinyin, offset, input.boundaries, options.fuzzy))
-            parts.push_back(std::move(match));
-        for (size_t part = 0; part < parts.size(); ++part) {
-            if (offset + parts[part].second < first_new_end) continue;
-            const auto& part_pinyin = parts[part].first;
-            const bool fuzzy = part >= literal_parts;
+        // Continues `sources` with the words of `part_pinyin`, read from
+        // `offset` over `length` typed letters, at `penalty` (a slip's cost).
+        const auto extend = [&](const std::vector<SegmentPath>& sources, const std::wstring& part_pinyin, size_t length,
+                                bool fuzzy, int penalty, size_t source_limit, size_t span_limit,
+                                std::vector<SegmentPath>* into = nullptr) {
             auto part_candidates = dictionary.lookup(part_pinyin);
-            if (options.domains) options.domains->apply(part_pinyin, part_candidates);
-            if (!fuzzy) {
+            if (options.domains) options.domains->apply(part_pinyin, part_candidates, weights().domain_lift);
+            const size_t next = offset + length;
+            const bool whole = offset == 0 && next == pinyin.size();
+            // What was chosen holds inside a longer input only where the
+            // letters part as they did then: not for a key ending in an
+            // initial before a vowel, which spells a syllable with it (enh,
+            // 嗯好, in enhen; d, 的, in woda), nor inside a run of one letter
+            // (hhh, 哈哈好, in hhhhh).
+            const auto same_letter = [&](size_t at) { return at < pinyin.size() && pinyin[at] == pinyin[offset]; };
+            const bool in_run = std::all_of(pinyin.begin() + offset, pinyin.begin() + next, [&](wchar_t ch) { return ch == pinyin[offset]; }) &&
+                                ((offset > 0 && same_letter(offset - 1)) || same_letter(next));
+            const bool joins_next = next < pinyin.size() && is_vowel(pinyin[next]) &&
+                                    std::find(input.boundaries.begin(), input.boundaries.end(), next) == input.boundaries.end() &&
+                                    ends_in_initial(part_pinyin);
+            const bool learned_here = whole || !weights().learned_parts || !(in_run || joins_next);
+            if (!fuzzy && learned_here) {
                 for (const auto& phrase : learning.words_for(part_pinyin)) {
                     if (character_count(phrase) < 2 || std::any_of(part_candidates.begin(), part_candidates.end(),
                             [&](const Candidate& candidate) { return candidate.text == phrase; })) continue;
@@ -458,13 +545,10 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                     part_candidates.push_back(std::move(learned));
                 }
             }
-            ranker.apply_learning(part_pinyin, part_candidates, &learning);
-            if (part_candidates.empty()) {
-                continue;
-            }
+            if (learned_here) ranker.apply_learning(part_pinyin, part_candidates, &learning);
+            if (part_candidates.empty()) return;
 
-            const size_t next = offset + parts[part].second;
-            auto& paths = dp[next];
+            auto& paths = into ? *into : dp[next];
             std::vector<size_t> boundaries;
             for (size_t boundary : input.boundaries) {
                 if (boundary > offset && boundary < next) boundaries.push_back(boundary - offset);
@@ -476,26 +560,30 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
             std::vector<PreparedCandidate> prepared;
             prepared.reserve(part_candidates.size());
             for (auto& candidate : part_candidates) {
-                if (!can_compose_token(candidate, offset == 0 && next == pinyin.size())) continue;
+                if (!can_compose_token(candidate, offset == 0 && next == pinyin.size() && penalty == 0)) continue;
                 // Fuzzy keys follow the typed syllables, so typed boundaries hold.
                 if (!fuzzy && !dictionary.reading_matches_boundaries(part_pinyin, candidate.text, boundaries)) continue;
                 const bool single = character_count(candidate.text) == 1;
                 const int learned = candidate.user_frequency / 3;
                 const int kept = single ? learned / kOutOfContextLearningDivisor : learned;
+                // A scene's single character (嗯 of 日常聊天) only when typed
+                // alone: inside a sentence it split enh into 嗯好 over 嗯哼.
+                const bool scene = candidate.domain && (!single || whole || !weights().scene_single_whole);
                 const int prior = static_cast<int>(weights().lexical * lexical_score(candidate)) + kept -
-                                  (fuzzy ? kFuzzyPenalty : 0) + (candidate.domain ? kDomainBonus : 0);
+                                  (fuzzy ? kFuzzyPenalty : 0) + (scene ? weights().domain_bonus : 0) - penalty;
                 prepared.push_back({std::move(candidate), prior, learned - kept});
             }
             std::stable_sort(prepared.begin(), prepared.end(), [](const auto& left, const auto& right) {
                 return left.prior > right.prior;
             });
-            if (prepared.size() > weights().span_candidates) prepared.resize(weights().span_candidates);
+            if (prepared.size() > span_limit) prepared.resize(span_limit);
             for (auto& item : prepared) item.recent = recent_word(options.recent, item.candidate);
             std::unordered_map<std::wstring, size_t> indices;
-            indices.reserve(paths.size() + dp[offset].size() * prepared.size());
+            indices.reserve(paths.size() + std::min(source_limit, sources.size()) * prepared.size());
             for (size_t index = 0; index < paths.size(); ++index) indices.emplace(paths[index].text, index);
             const long long now = static_cast<long long>(std::time(nullptr));
-            for (const auto& path : dp[offset]) {
+            for (size_t source = 0; source < std::min(source_limit, sources.size()); ++source) {
+                const auto& path = sources[source];
                 const auto history = transition_history(preceding, path.text);
                 const wchar_t before = history.empty() ? 0 : history.back();
                 const bool han_before = before >= 0x3400 && before <= 0x9FFF;
@@ -517,12 +605,66 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                     add_path(paths, indices, std::move(extended));
                 }
             }
-            if (paths.size() > weights().beam * 2) prune_paths(paths);
+            if (paths.size() > beam * 2) prune_paths(paths, beam);
+        };
+        if (!dp[offset].empty()) {
+            // Literal keys, then keys that use fuzzy partners (a small penalty).
+            std::vector<std::pair<std::wstring, size_t>> parts;
+            for (auto& key : dictionary.matching_pinyins_at(pinyin, offset)) {
+                const size_t length = key.size();
+                // 嗯 (n, ng) and 呒 (m) only when typed alone: inside a sentence a
+                // lone n or m is the start of the next syllable (nihaom, 你好吗).
+                if (interjection_key(key) && (offset != 0 || length != pinyin.size())) continue;
+                parts.emplace_back(std::move(key), length);
+            }
+            // Learned phrases (造词) whose pinyin is not a dictionary key.
+            for (auto& key : learning.phrase_keys_at(pinyin, offset)) {
+                if (std::none_of(parts.begin(), parts.end(), [&](const auto& part) { return part.first == key; })) {
+                    const size_t length = key.size();
+                    parts.emplace_back(std::move(key), length);
+                }
+            }
+            const size_t literal_parts = parts.size();
+            for (auto& match : dictionary.fuzzy_matches_at(pinyin, offset, input.boundaries, options.fuzzy))
+                parts.push_back(std::move(match));
+            for (size_t part = 0; part < parts.size(); ++part) {
+                if (offset + parts[part].second < first_new_end) continue;
+                extend(dp[offset], parts[part].first, parts[part].second, part >= literal_parts, 0, dp[offset].size(),
+                       options.slip_from ? weights().slip_continue_span : weights().span_candidates);
+            }
+            // The last syllable may still get its g (enhen on the way to
+            // enheng, 嗯哼): words of two syllables or more read with it,
+            // after the typed reading. Not a single character (julen stays
+            // 剧了呢, not 剧冷; a lone n is not ng, 嗯).
+            if (nasal_last && offset + nasal_last < pinyin.size()) {
+                const auto key = pinyin.substr(offset) + L'g';
+                if (dictionary.has_key(key))
+                    extend(dp[offset], key, pinyin.size() - offset, false, weights().nasal_completion, dp[offset].size(),
+                           weights().span_candidates, options.completed);
+            }
+        }
+        // A slip undone inside the next word, after a spelled reading.
+        if (slip_sources) {
+            for (const auto& match : dictionary.slip_matches_at(pinyin, offset, first_new_end, weights().slip_frequency)) {
+                int penalty = weights().slip_penalty + static_cast<int>(weights().slip_cost * match.cost);
+                // The slip's letters inside a word of two or more syllables
+                // spelled as typed, within this corrected key (laji in
+                // yuelajiyue, 越垃圾越, not 越来越).
+                bool inside_word = false;
+                for (size_t begin = offset; weights().slip_word > 0 && !inside_word && begin <= match.slip_begin; ++begin) {
+                    for (size_t end = std::max(match.slip_end, begin + 2); !inside_word && end <= offset + match.length; ++end) {
+                        const auto typed = pinyin.substr(begin, end - begin);
+                        inside_word = !Dictionary::is_syllable(typed) && dictionary.has_key(typed);
+                    }
+                }
+                if (inside_word) penalty += weights().slip_word;
+                extend(*slip_sources, match.key, match.length, false, penalty, weights().slip_paths, weights().slip_span);
+            }
         }
         // English terms (Python, GitHub, PPT) as tokens of the sentence.
-        if (options.english) {
+        if (options.english && !dp[offset].empty()) {
             std::vector<std::pair<size_t, const EnglishTerms::Term*>> terms;
-            options.english->matches_at(pinyin, offset, terms);
+            options.english->matches_at(pinyin, offset, terms, options.english_short && offset == 0);
             for (const auto& [length, term] : terms) {
                 const size_t next = offset + length;
                 if (std::any_of(input.boundaries.begin(), input.boundaries.end(),
@@ -534,11 +676,11 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                     add_path(paths, indices, SegmentPath{path.score + english_prior(*term, length) - split_penalties[next],
                                                          path.segment_count + 1, join_text(path.text, term->text, path.english_end, true), true});
                 }
-                if (paths.size() > weights().beam * 2) prune_paths(paths);
+                if (paths.size() > beam * 2) prune_paths(paths, beam);
             }
         }
     }
-    prune_paths(dp.back());
+    prune_paths(dp.back(), beam);
     return dp;
 }
 
@@ -772,8 +914,12 @@ Candidate candidate_from_path(const SegmentPath& path, const ContextModel& conte
     Candidate candidate;
     // A sentence ending in an English term has no Chinese clause ending to score.
     const double finish = character_count(path.text) >= 4 ? weights().finish_sentence : weights().finish;
+    // After a term, the clause end is read from the Chinese that follows it
+    // (OK 吧, not OK 把).
+    const auto space = path.text.find_last_of(L' ');
+    const auto clause = space == std::wstring::npos ? path.text : path.text.substr(space + 1);
     candidate.base_score = path.score +
-        (path.english_end ? 0 : static_cast<int>(finish * weights().language_model * context.finish_score(path.text)));
+        (path.english_end ? 0 : static_cast<int>(finish * weights().language_model * context.finish_score(clause)));
     candidate.complete_segmentation_bonus = kCompleteSegmentationBonus;
     candidate.text = path.text;
     candidate.floored = path.floored;
@@ -1039,7 +1185,7 @@ const std::vector<Candidate>& PinyinEngine::characters_for_initial(const std::ws
 
 std::vector<Candidate> PinyinEngine::words_for(const std::wstring& pinyin) const {
     auto words = dictionary_.lookup(pinyin);
-    domains_.apply(pinyin, words);
+    domains_.apply(pinyin, words, weights().domain_lift);
     return words;
 }
 
@@ -1125,6 +1271,24 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"floor") next.word_floor = static_cast<int>(value);
         else if (key == L"floorlen") next.word_floor_length = static_cast<size_t>(value);
         else if (key == L"nfloor") next.neural_floor = value;
+        else if (key == L"slip") next.slip_penalty = static_cast<int>(value);
+        else if (key == L"slipc") next.slip_cost = value;
+        else if (key == L"slipk") next.slip_readings = static_cast<size_t>(value);
+        else if (key == L"slipv") next.slip_spelled = static_cast<int>(value);
+        else if (key == L"slipt") next.slip_tail = static_cast<int>(value);
+        else if (key == L"slipy") next.slip_typing = static_cast<int>(value);
+        else if (key == L"slipp") next.slip_paths = static_cast<size_t>(value);
+        else if (key == L"slips") next.slip_span = static_cast<size_t>(value);
+        else if (key == L"slipb") next.slip_beam = static_cast<size_t>(value);
+        else if (key == L"slipf") next.slip_frequency = static_cast<int>(value);
+        else if (key == L"slipn") next.slip_continue_span = static_cast<size_t>(value);
+        else if (key == L"slipw") next.slip_word = static_cast<int>(value);
+        else if (key == L"lparts") next.learned_parts = value != 0;
+        else if (key == L"dom") next.domain_bonus = static_cast<int>(value);
+        else if (key == L"doms") next.scene_single_whole = value != 0;
+        else if (key == L"doml") next.domain_lift = static_cast<int>(value);
+        else if (key == L"nasal") next.nasal_completion = static_cast<int>(value);
+        else if (key == L"ens") next.english_short = static_cast<int>(value);
         else return false;
         if (comma == std::wstring::npos) break;
         start = comma + 1;
@@ -1265,38 +1429,59 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
         decoding.chunks = &initial_phrases_;
         decoding.chunk_counts = &phrase_counts_;
     }
-    DecodeReuse reuse;
-    if (decode_cache_ && decode_cache_->context == context && decode_cache_->fuzzy == options.fuzzy &&
-        decode_cache_->learning_revision == learning_.revision() && decode_cache_->epoch == decode_epoch_) {
-        size_t common = 0;
-        const auto& previous = decode_cache_->pinyin;
-        while (common < previous.size() && common < normalized.size() && previous[common] == normalized[common]) ++common;
-        // A syllable spans at most six letters: positions further back keep
-        // their split penalties and their words.
-        size_t stable = common > kLongestSyllable ? common - kLongestSyllable : 0;
-        const auto boundaries_before = [&](const std::vector<size_t>& all) {
-            std::vector<size_t> kept;
-            for (size_t boundary : all) if (boundary <= stable + kLongestSyllable) kept.push_back(boundary);
-            return kept;
-        };
-        if (boundaries_before(decode_cache_->boundaries) != boundaries_before(parsed.boundaries)) stable = 0;
-        if (stable > 0) reuse = DecodeReuse{&decode_cache_->lattice, stable};
-    }
-    auto dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, decoding, reuse);
+    // The part of an earlier lattice this input can keep.
+    const auto reusable = [&](const std::shared_ptr<DecodeCache>& cache) {
+        DecodeReuse reuse;
+        if (cache && cache->context == context && cache->fuzzy == options.fuzzy &&
+            cache->learning_revision == learning_.revision() && cache->epoch == decode_epoch_) {
+            size_t common = 0;
+            const auto& previous = cache->pinyin;
+            while (common < previous.size() && common < normalized.size() && previous[common] == normalized[common]) ++common;
+            // A syllable spans at most six letters: positions further back keep
+            // their split penalties and their words.
+            size_t stable = common > kLongestSyllable ? common - kLongestSyllable : 0;
+            const auto boundaries_before = [&](const std::vector<size_t>& all) {
+                std::vector<size_t> kept;
+                for (size_t boundary : all) if (boundary <= stable + kLongestSyllable) kept.push_back(boundary);
+                return kept;
+            };
+            if (boundaries_before(cache->boundaries) != boundaries_before(parsed.boundaries)) stable = 0;
+            if (stable > 0) reuse = DecodeReuse{&cache->lattice, stable};
+        }
+        return reuse;
+    };
+    std::vector<SegmentPath> completed;
+    decoding.completed = &completed;
+    auto dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, decoding, reusable(decode_cache_));
+    decoding.completed = nullptr;
     if (!decode_cache_) decode_cache_ = std::make_shared<DecodeCache>();
     *decode_cache_ = DecodeCache{normalized, parsed.boundaries, context, options.fuzzy, learning_.revision(), decode_epoch_, dp};
     // Chinese first; English terms join only when Chinese cannot read the
     // whole input (Python, GitHub and most English words are not pinyin).
     bool mixed = false;
-    if (dp.back().empty() && options.mixed_english && english_.occurs_in(normalized)) {
+    // The Chinese-only lattice, kept when English terms read the input (a
+    // slip may still be the better reading: sshang is 上, not SSH 昂).
+    std::vector<std::vector<SegmentPath>> spelled;
+    // Also when the input reads as pinyin only with an initial alone where
+    // terms and whole syllables read it all: okya as OK呀, not 哦可以啊.
+    // Not for a slip (nori is 末日, not no 日), nor for a term after other
+    // letters: haok is 好看 with k for kan, not 哈 OK.
+    const bool short_terms = options.mixed_english && weights().english_short > 0 &&
+                             !EnglishTerms::reads_as_pinyin(normalized) &&
+                             english_.starts_with_term(normalized, weights().english_short) &&
+                             !one_slip_from_pinyin(dictionary_, normalized);
+    if ((dp.back().empty() && options.mixed_english && english_.occurs_in(normalized)) || short_terms) {
         decoding.english = &english_;
+        decoding.english_short = short_terms;
         auto with_english = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, decoding);
         if (!with_english.back().empty()) {
+            spelled = std::move(dp);
             dp = std::move(with_english);
             mixed = true;
         } else {
             decoding.english = nullptr;
         }
+        decoding.english_short = false;
     }
     bool initials = false;
     const auto initials_input = [&] {
@@ -1327,8 +1512,52 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
     // The furthest point the input reads to, for corrections inside a sentence.
     size_t reach = 0;
     for (size_t offset = 0; offset < dp.size(); ++offset) if (!dp[offset].empty()) reach = offset;
+    // A keystroke slip anywhere in the input (zhidoa, nihaiguzhidaone): the
+    // input read again with one slip undone, its best sentences ranked with
+    // the literal readings at the slip's cost, more while a syllable may
+    // still be being typed at the end (sih may become sihai). Not for
+    // initials, or when the input as typed is a lexicon word (shizi after 但是
+    // is 式子, not 实在; a word one key from a commoner one is offered beside
+    // it further down).
+    std::vector<Candidate> slipped;
+    const auto& literal = mixed ? spelled : dp;
+    size_t spelled_reach = 0;
+    for (size_t offset = 0; offset < literal.size(); ++offset) if (!literal[offset].empty()) spelled_reach = offset;
+    const bool typing_syllable = spelled_reach < normalized.size() && normalized.size() - spelled_reach <= 5 &&
+                                 Dictionary::is_syllable_prefix(normalized.substr(spelled_reach));
+    // Spelled syllables, then initials that will be read as such below.
+    const auto read_tail = [&] {
+        const auto tail = normalized.substr(spelled_reach);
+        return weights().tail_initials && literal.back().empty() && spelled_reach > 0 &&
+               tail.size() >= weights().tail_initials_shortest && tail.size() <= weights().tail_initials_longest &&
+               looks_like_initials(tail) && !tail_is_slip(dictionary_, normalized, spelled_reach);
+    };
+    if (options.typo_correction && weights().slip_penalty > 0 && weights().slip_readings > 0 && !initials &&
+        parsed.boundaries.empty() && normalized.size() >= 3 && (!typing_syllable || weights().slip_typing > 0) &&
+        words_for(normalized).empty()) {
+        DecodeOptions slip_decoding = decoding;
+        slip_decoding.chunks = nullptr;
+        slip_decoding.english = nullptr;
+        slip_decoding.slip_from = &literal;
+        auto slip_dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, slip_decoding, reusable(slip_cache_));
+        const int penalty = !literal.back().empty() ? weights().slip_spelled
+                          : typing_syllable ? weights().slip_typing
+                          : weights().slip_tail > 0 && read_tail() ? weights().slip_tail : 0;
+        for (size_t index = 0; index < std::min(weights().slip_readings, slip_dp.back().size()); ++index) {
+            auto candidate = candidate_from_path(slip_dp.back()[index], context_model_);
+            candidate.correction = true;
+            candidate.segmentation_penalty = penalty;
+            slipped.push_back(std::move(candidate));
+        }
+        if (!slip_cache_) slip_cache_ = std::make_shared<DecodeCache>();
+        *slip_cache_ = DecodeCache{normalized, parsed.boundaries, context, options.fuzzy, learning_.revision(), decode_epoch_, std::move(slip_dp)};
+    }
     std::vector<Candidate> candidates;
     for (const auto& path : dp.back()) candidates.push_back(candidate_from_path(path, context_model_));
+    if (!initials && !mixed) {
+        prune_paths(completed, weights().beam);
+        for (const auto& path : completed) candidates.push_back(candidate_from_path(path, context_model_));
+    }
     // A standalone short word keeps its familiar frequency order. An explicit
     // personal phrase at the recommended common-word frequency also preserves
     // a complete key match, even if sentence decoding pruned that whole phrase.
@@ -1442,6 +1671,7 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
             }
         }
     }
+    for (auto& candidate : slipped) candidates.push_back(std::move(candidate));
     const wchar_t before = !context.empty() && context.back() >= 0x3400 && context.back() <= 0x9FFF ? context.back() : 0;
     auto ordered = ranker_.rank(normalized, std::move(candidates), &learning_, before ? before : (context.empty() ? 0 : L' '));
     demote_traditional(ordered);
@@ -1767,6 +1997,11 @@ UserLexiconRefreshResult PinyinEngine::refresh_user_lexicon_if_needed(bool compo
 }
 
 bool PinyinEngine::learn_phrase(const std::wstring& typed, const std::wstring& phrase, const std::wstring& preceding_text) {
+    // Only pieces typed as whole syllables: 哈哈 for hh, then 好 for h, made
+    // hhh 哈哈好 from then on, and en then h made enh 嗯好 over 嗯哼.
+    auto letters = normalize_input(full_pinyin(typed));
+    std::erase(letters, L'\'');
+    if (!EnglishTerms::reads_as_pinyin(letters)) return false;
     const auto offered = lookup(typed, preceding_text);
     if (!offered.empty() && offered.front().text == phrase) return false;
     learn(typed, phrase);

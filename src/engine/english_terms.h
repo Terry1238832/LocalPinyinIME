@@ -29,12 +29,18 @@ public:
     [[nodiscard]] const Term* find(const std::wstring& key) const;
     // Terms whose key starts at `offset` of the lowercase input, as (key
     // length, term); pinyin-like terms are left out.
-    void matches_at(const std::wstring& input, size_t offset, std::vector<std::pair<size_t, const Term*>>& out) const;
+    // Two-letter keys (OK, PK) only with `short_keys`.
+    void matches_at(const std::wstring& input, size_t offset, std::vector<std::pair<size_t, const Term*>>& out,
+                    bool short_keys = false) const;
     // Terms being typed: keys that start with `prefix` (pyth -> Python),
     // strongest first, at most three.
     [[nodiscard]] std::vector<const Term*> completions(const std::wstring& prefix) const;
     // Whether any term (for sentences) occurs anywhere in the input.
     [[nodiscard]] bool occurs_in(const std::wstring& input) const;
+    // Whether the input starts with a term of two letters or more and at
+    // least `weight`, and reads as whole syllables after it: ok + ya for
+    // okya (OK呀), which as pinyin needs k alone.
+    [[nodiscard]] bool starts_with_term(const std::wstring& input, int weight) const;
 
     // True when `letters` splits completely into legal pinyin syllables.
     [[nodiscard]] static bool reads_as_pinyin(const std::wstring& letters);

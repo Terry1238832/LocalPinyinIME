@@ -127,6 +127,7 @@ private:
     struct DecodeCache;
     mutable std::shared_ptr<DecodeCache> decode_cache_;
     mutable std::shared_ptr<DecodeCache> initials_cache_;
+    mutable std::shared_ptr<DecodeCache> slip_cache_;
     size_t decode_epoch_ = 0;
     std::wstring context_path_;
     EnglishTerms english_;

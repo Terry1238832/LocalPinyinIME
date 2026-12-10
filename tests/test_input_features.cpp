@@ -56,6 +56,36 @@ int main() {
     for (const auto& correction : spelling_corrections(L"zongguo", true)) REQUIRE_TRUE(correction.pinyin != L"zhongguo");
     for (const auto& correction : spelling_corrections(L"lihao", true)) REQUIRE_TRUE(correction.pinyin != L"nihao");
     REQUIRE_TRUE(keyboard_neighbors(L'a', L's') && !keyboard_neighbors(L'a', L'p'));
+    // Slips inside a sentence are read with the same slips the other way
+    // round: each way a syllable comes out with one slip corrects back to it,
+    // at the same cost.
+    for (const std::wstring syllable : {L"xiang", L"dao", L"shi", L"a"}) {
+        const auto typings = slip_typings(syllable);
+        REQUIRE_TRUE(!typings.empty());
+        for (const auto& typing : typings) {
+            const auto back = spelling_corrections(typing.pinyin, false);
+            REQUIRE_TRUE(std::any_of(back.begin(), back.end(), [&](const auto& correction) {
+                return correction.pinyin == syllable && correction.cost == typing.cost;
+            }));
+        }
+    }
+    // A slip that still spells something (nihaiguzhidaone has a ne+o) is
+    // read as the sentence one slip away, when that reads much better.
+    auto still_spelled = engine.lookup(L"nihaiguzhidaone");
+    REQUIRE_EQ(still_spelled.front().text, std::wstring(L"你还不知道呢"));
+    REQUIRE_TRUE(still_spelled.front().correction);
+    REQUIRE_EQ(engine.lookup(L"wogangdaoja").front().text, std::wstring(L"我刚到家"));
+    // Two keys swapped across a syllable boundary: nawdoengzhea.
+    REQUIRE_EQ(engine.lookup(L"nawdoengzhea").front().text, std::wstring(L"那我等着啊"));
+    // A doubled first consonant.
+    REQUIRE_EQ(engine.lookup(L"sshang").front().text, std::wstring(L"上"));
+    // Letters that already spell a word are taken as typed, even with a
+    // commoner word one key away (gunshi is 滚石, not 故事; laji 垃圾).
+    REQUIRE_EQ(engine.lookup(L"haiyouqitadegunshima").front().text, std::wstring(L"还有其他的滚石吗"));
+    REQUIRE_EQ(engine.lookup(L"yuelajiyuehaochi").front().text, std::wstring(L"越垃圾越好吃"));
+    // A final or lone 啊 is typed on purpose, not an extra key.
+    REQUIRE_EQ(engine.lookup(L"yinweiainia").front().text, std::wstring(L"因为爱你啊"));
+    REQUIRE_EQ(engine.lookup(L"duibuqiameiyou").front().text, std::wstring(L"对不起啊没有"));
     // Off: no corrections anywhere.
     auto no_correction = defaults;
     no_correction.typo_correction = false;
@@ -63,7 +93,20 @@ int main() {
     REQUIRE_TRUE(!contains(engine.lookup(L"nihso"), L"你好") || !engine.lookup(L"nihso").front().correction);
     REQUIRE_TRUE(!contains(engine.lookup(L"zhida"), L"知道"));
     for (const auto& candidate : engine.lookup(L"xihaun")) REQUIRE_TRUE(!candidate.correction);
+    for (const auto& candidate : engine.lookup(L"nihaiguzhidaone")) REQUIRE_TRUE(!candidate.correction);
     engine.set_input_options(defaults);
+
+    // ── A g still to come ───────────────────────────────────────────────────
+    // The last syllable may be on its way to -ng: enhen offers 嗯哼, and
+    // xianggangdianyin is 香港电影. Not when the letters as typed are a word
+    // (dianyin stays 电音), nor for a single character (julen is 剧了呢).
+    REQUIRE_TRUE(contains(engine.lookup(L"enhen"), L"嗯哼"));
+    REQUIRE_EQ(engine.lookup(L"xianggangdianyin").front().text, std::wstring(L"香港电影"));
+    REQUIRE_EQ(engine.lookup(L"zhuijulen").front().text, std::wstring(L"追剧了呢"));
+    REQUIRE_EQ(engine.lookup(L"dianyin").front().text, std::wstring(L"电音"));
+    REQUIRE_EQ(engine.lookup(L"nihen").front().text, std::wstring(L"你很"));
+    // Repeated interjections: ee is 额额, not 哦哦 (哦's literary é).
+    REQUIRE_EQ(engine.lookup(L"ee").front().text, std::wstring(L"额额"));
 
     // ── Fuzzy pinyin ────────────────────────────────────────────────────────
     REQUIRE_TRUE(fuzzy_syllable_variants(L"zong", 0).empty());
@@ -115,6 +158,20 @@ int main() {
     REQUIRE_TRUE(EnglishTerms::reads_as_pinyin(L"change") && EnglishTerms::reads_as_pinyin(L"line"));
     REQUIRE_TRUE(!EnglishTerms::reads_as_pinyin(L"python") && !EnglishTerms::reads_as_pinyin(L"github"));
     REQUIRE_EQ(engine.lookup(L"zhongguo").front().text, std::wstring(L"中国"));
+    // A two-letter term at the start joins whole syllables where pinyin
+    // would need an initial alone: okya is OK 呀 (not 哦可以啊), okle OK 了.
+    // Not after other letters (haok is 好看, k for kan), nor for a slip
+    // (nori is 末日).
+    REQUIRE_EQ(engine.lookup(L"okya").front().text, std::wstring(L"OK 呀"));
+    REQUIRE_EQ(engine.lookup(L"okle").front().text, std::wstring(L"OK 了"));
+    REQUIRE_TRUE(contains(engine.lookup(L"okba"), L"OK 吧"));
+    REQUIRE_EQ(engine.lookup(L"haok").front().text, std::wstring(L"好看"));
+    REQUIRE_EQ(engine.lookup(L"nori").front().text, std::wstring(L"末日"));
+    // The text service puts a known English word first only when pinyin
+    // reads the input in part (antigravity as 安提 and the rest left over),
+    // never over pinyin read whole (woshi).
+    REQUIRE_TRUE(engine.lookup(L"antigravity").front().consumed_pinyin > 0);
+    REQUIRE_EQ(engine.lookup(L"woshi").front().consumed_pinyin, size_t{0});
     // The window shows English terms set apart from the syllables.
     REQUIRE_EQ(engine.display_input(L"woyongpythonxiedaima"), std::wstring(L"wo'yong python xie'dai'ma"));
     REQUIRE_EQ(engine.display_input(L"nihaoshijie"), std::wstring(L"ni'hao'shi'jie"));
@@ -190,6 +247,9 @@ int main() {
     REQUIRE_EQ(engine.lookup(L"haoxiangshi").front().text, std::wstring(L"好像是"));
     REQUIRE_TRUE(engine.lookup(L"haoxiangshi").front().domain);
     REQUIRE_EQ(engine.lookup(L"qishi", L"所以整道题").front().text, std::wstring(L"其实"));
+    // The scene's single character 嗯 stays out of longer inputs: enh is
+    // still 嗯哼, not 嗯好.
+    REQUIRE_EQ(engine.lookup(L"enh").front().text, std::wstring(L"嗯哼"));
     // A scene word the dictionary lacks is offered while its scene is chosen.
     auto coding = defaults;
     coding.domains = kDomainCoding;

@@ -1,6 +1,7 @@
 #include "dictionary.h"
 #include "fuzzy_pinyin.h"
 #include "pinyin_spelling.h"
+#include "typo_correction.h"
 
 #include "../common/logging.h"
 #include "../common/utf_utils.h"
@@ -777,6 +778,103 @@ std::vector<std::pair<std::wstring, size_t>> Dictionary::fuzzy_matches_at(
         }
     };
     walk(walk, offset, L"", false, 0);
+    return matches;
+}
+
+namespace {
+
+// Every way a legal syllable comes out with one slip, by what was typed:
+// "doa" -> dao (swapped), "jai" -> jia, "xiagn" -> xiang. Built once.
+const std::vector<std::pair<std::wstring, int>>* syllable_slips(const std::wstring& typed) {
+    static const auto table = [] {
+        std::unordered_map<std::wstring, std::vector<std::pair<std::wstring, int>>> result;
+        for (const auto& syllable : syllable_set())
+            for (auto& typing : slip_typings(syllable)) result[typing.pinyin].emplace_back(syllable, typing.cost);
+        for (auto& [typed, syllables] : result)
+            std::sort(syllables.begin(), syllables.end(), [](const auto& left, const auto& right) {
+                return left.second != right.second ? left.second < right.second : left.first < right.first;
+            });
+        return result;
+    }();
+    const auto found = table.find(typed);
+    return found == table.end() ? nullptr : &found->second;
+}
+
+bool lone_vowel(wchar_t letter) {
+    return letter == L'a' || letter == L'e' || letter == L'o';
+}
+
+}  // namespace
+
+std::vector<Dictionary::SlipMatch> Dictionary::slip_matches_at(const std::wstring& input, size_t offset, size_t first_end,
+                                                               int min_frequency) const {
+    std::vector<SlipMatch> matches;
+    // A key one letter longer than typed is the longest any slip reads.
+    if (offset >= input.size() || first_end > offset + max_key_length_ + 1) return matches;
+    std::unordered_map<std::wstring, size_t> seen;
+    // The slip's typed letters are [slip_begin, slip_end) of the input.
+    const auto emit = [&](const std::wstring& key, size_t end, int cost, size_t slip_begin, size_t slip_end) {
+        if (end < first_end) return;
+        const auto found = entries_.find(key);
+        if (found == entries_.end()) return;
+        if (min_frequency > 0 && std::none_of(found->second.begin(), found->second.end(),
+                                              [&](const Candidate& word) { return word.base_score >= min_frequency; })) return;
+        auto [it, inserted] = seen.try_emplace(key + L'#' + std::to_wstring(end), matches.size());
+        if (inserted) matches.push_back({key, end - offset, cost, slip_begin, slip_end});
+        else if (cost < matches[it->second].cost) matches[it->second] = {key, end - offset, cost, slip_begin, slip_end};
+    };
+    // Typed syllables from `position`; `cost` is 0 until the slip is used.
+    const auto walk = [&](auto&& self, size_t position, const std::wstring& key, int cost, int depth, size_t slip_begin,
+                          size_t slip_end) -> void {
+        if (depth >= 8 || position >= input.size()) return;
+        for (size_t length = 1; length <= 6 && position + length <= input.size(); ++length) {
+            const std::wstring typed = input.substr(position, length);
+            if (!is_syllable(typed)) continue;
+            const std::wstring next = key + typed;
+            if (!has_key_with_prefix(next)) continue;
+            if (cost) emit(next, position + length, cost, slip_begin, slip_end);
+            self(self, position + length, next, cost, depth + 1, slip_begin, slip_end);
+        }
+        if (cost) return;
+        // The slip inside the next syllable.
+        for (size_t length = 1; length <= 7 && position + length <= input.size(); ++length) {
+            const std::wstring typed = input.substr(position, length);
+            const auto* slips = syllable_slips(typed);
+            if (!slips) continue;
+            const bool at_end = position + length == input.size();
+            for (const auto& [syllable, slip_cost] : *slips) {
+                if (at_end && syllable.starts_with(typed)) continue;
+                // Nor is the last letter an extra key (nia is 你啊, not 你),
+                // unless it doubles a consonant (wanann).
+                if (at_end && typed.starts_with(syllable) &&
+                    (typed.back() != typed[typed.size() - 2] || std::wstring_view(L"aeiouv").find(typed.back()) != std::wstring_view::npos)) continue;
+                // A lone a, e or o beside a syllable is 啊, 额 or 哦, not an
+                // extra key (duibuqiameiyou, ezanshi), unless it is doubled.
+                if (typed.size() == syllable.size() + 1 &&
+                    ((typed.ends_with(syllable) && lone_vowel(typed.front()) && typed[0] != typed[1]) ||
+                     (typed.starts_with(syllable) && lone_vowel(typed.back()) && typed.back() != typed[typed.size() - 2]))) continue;
+                const std::wstring next = key + syllable;
+                if (!has_key_with_prefix(next)) continue;
+                emit(next, position + length, slip_cost, position, position + length);
+                self(self, position + length, next, slip_cost, depth + 1, position, position + length);
+            }
+        }
+        // Two keys swapped across a syllable boundary (tmaen: ta men).
+        for (size_t split = position + 1; split <= position + 6 && split < input.size(); ++split) {
+            if (input[split - 1] == input[split]) continue;
+            const std::wstring first = input.substr(position, split - 1 - position) + input[split];
+            if (!is_syllable(first)) continue;
+            for (size_t length = 1; length <= 6 && split + length <= input.size(); ++length) {
+                const std::wstring second = input[split - 1] + input.substr(split + 1, length - 1);
+                if (!is_syllable(second)) continue;
+                const std::wstring next = key + first + second;
+                if (!has_key_with_prefix(next)) continue;
+                emit(next, split + length, kSlipSwapCost, split - 1, split + 1);
+                self(self, split + length, next, kSlipSwapCost, depth + 2, split - 1, split + 1);
+            }
+        }
+    };
+    walk(walk, offset, L"", 0, 0, 0, 0);
     return matches;
 }
 

@@ -11,6 +11,7 @@
 #include "../engine/dictionary.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cwchar>
 #include <cwctype>
@@ -108,6 +109,24 @@ bool english_speller_ready(SharedSpeller& shared) {
         log_status(L"english", L"words loaded " + std::to_wstring(shared.speller.size()));
     }
     return !shared.speller.empty();
+}
+
+// The English word these lowercase letters spell, as the word list writes
+// it (London), or empty.
+std::wstring known_english_word(const std::wstring& letters) {
+    if (letters.size() < 3 || !std::all_of(letters.begin(), letters.end(), [](wchar_t ch) { return ch >= L'a' && ch <= L'z'; }))
+        return {};
+    auto& shared = shared_speller();
+    std::lock_guard<std::mutex> guard(shared.lock);
+    const auto typed = wide_to_utf8(letters);
+    if (!english_speller_ready(shared) || !shared.speller.knows(typed)) return {};
+    for (const auto& candidate : shared.speller.lookup(typed).candidates) {
+        if (candidate.kind == EnglishSpeller::Candidate::Kind::Completion || candidate.text.size() != typed.size()) continue;
+        if (std::equal(typed.begin(), typed.end(), candidate.text.begin(),
+                       [](char left, char right) { return left == static_cast<char>(std::tolower(static_cast<unsigned char>(right))); }))
+            return utf8_to_wide(candidate.text);
+    }
+    return letters;
 }
 
 // Remembers a word the user keeps as typed, so Space no longer corrects it.
@@ -2086,6 +2105,13 @@ void TextService::refresh_candidates() {
         return;
     }
     candidates_ = engine_.lookup(composing_, preceding_committed_text_);
+    // An English word that pinyin reads only in part (antigravity) is
+    // offered first, whole.
+    if (options.mixed_english && options.double_pinyin == DoublePinyinScheme::None && !candidates_.empty() &&
+        candidates_.front().consumed_pinyin) {
+        const auto word = known_english_word(composing_);
+        if (!word.empty()) candidates_.insert(candidates_.begin(), Candidate{word, 1, 0});
+    }
     // Later pages: the rest of the words and characters for the input, so a
     // rare homophone past the first nine can still be chosen.
     auto more = engine_.more_candidates(composing_, candidates_);

@@ -115,6 +115,30 @@ int main() {
         REQUIRE_EQ(reader.forget(chosen, L"ta"), static_cast<size_t>(2));
         REQUIRE_TRUE(reader.clear());
     }
+    // Pieces typed as initials build no phrase (哈哈 for hh, then 好 for h
+    // made hhh 哈哈好), and a choice holds inside a longer input only where
+    // the letters part as they did: not hhh inside hhhhh, nor enh (嗯好)
+    // where its h begins hen (enhen, 嗯哼).
+    {
+        localpinyin::PinyinEngine engine(localpinyin::DictionaryLoadMode::Empty);
+        REQUIRE_TRUE(engine.load_dictionary_resource_directory(resources.wstring(), user));
+        REQUIRE_TRUE(!engine.learn_phrase(L"hhh", L"哈哈好"));
+        REQUIRE_TRUE(!engine.learn_phrase(L"enh", L"嗯好"));
+        REQUIRE_EQ(engine.lookup(L"hhh").front().text, std::wstring(L"哈哈哈"));
+        engine.learn(L"hhh", L"哈哈好", false, L"");
+        engine.learn(L"hhhh", L"哈哈哈哈", false, L"");
+        engine.learn(L"enh", L"嗯好", false, L"");
+        REQUIRE_EQ(engine.lookup(L"hhh").front().text, std::wstring(L"哈哈好"));
+        REQUIRE_EQ(engine.lookup(L"hhhhh").front().text, std::wstring(L"哈哈哈哈哈"));
+        REQUIRE_EQ(engine.lookup(L"hhhhhh").front().text, std::wstring(L"哈哈哈哈哈哈"));
+        REQUIRE_EQ(engine.lookup(L"hhhhhhh").front().text, std::wstring(L"哈哈哈哈哈哈哈"));
+        REQUIRE_EQ(engine.lookup(L"enh").front().text, std::wstring(L"嗯好"));
+        REQUIRE_TRUE(rank_of(engine.lookup(L"enhen"), L"嗯哼") > 0);
+        REQUIRE_TRUE(rank_of(engine.lookup(L"enhen"), L"嗯好嗯") == 0);
+        localpinyin::UserLearning reader;
+        REQUIRE_TRUE(reader.open((root / L"user_learning.tsv").wstring()));
+        REQUIRE_TRUE(reader.clear());
+    }
     std::filesystem::remove_all(root);
     return passed ? 0 : 1;
 }

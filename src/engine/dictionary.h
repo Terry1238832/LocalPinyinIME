@@ -85,6 +85,23 @@ public:
     // apostrophes (`boundaries`) are respected.
     [[nodiscard]] std::vector<std::pair<std::wstring, size_t>> fuzzy_matches_at(
         const std::wstring& input, size_t offset, const std::vector<size_t>& boundaries, unsigned mask) const;
+    // Keys reachable from `offset` when exactly one keystroke slip (typo_
+    // correction.h: a key doubled, missed, swapped or its neighbour hit) is
+    // undone inside them, as (key, typed length, slip cost). Letters missing
+    // after the last typed one do not count: that is a syllable being typed;
+    // nor does an extra last letter, but a doubled consonant. Only keys
+    // ending at or after `first_end` that have a word at least
+    // `min_frequency` common; no typed apostrophes. The slip's own letters
+    // are input[slip_begin, slip_end).
+    struct SlipMatch {
+        std::wstring key;
+        size_t length = 0;
+        int cost = 0;
+        size_t slip_begin = 0;
+        size_t slip_end = 0;
+    };
+    [[nodiscard]] std::vector<SlipMatch> slip_matches_at(const std::wstring& input, size_t offset, size_t first_end = 0,
+                                                        int min_frequency = 0) const;
     [[nodiscard]] bool has_key_with_prefix(const std::wstring& prefix) const;
     // A cheap existence test before copying a key's candidates.
     [[nodiscard]] bool has_key(const std::wstring& pinyin) const { return entries_.contains(pinyin); }
