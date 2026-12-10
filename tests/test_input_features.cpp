@@ -256,6 +256,28 @@ int main() {
     engine.set_input_options(coding);
     REQUIRE_EQ(engine.lookup(L"yilaizhuru").front().text, std::wstring(L"依赖注入"));
     REQUIRE_TRUE(engine.lookup(L"yilaizhuru").front().domain);
+    // A scene chosen alone puts its words before common homophones.
+    REQUIRE_EQ(engine.lookup(L"zhujian").front().text, std::wstring(L"主键"));
+    REQUIRE_EQ(engine.lookup(L"xiecheng").front().text, std::wstring(L"协程"));
+    // With several scenes chosen, a common homophone keeps first place and
+    // the scene word comes right after it; scene words without so common a
+    // rival still lead.
+    auto every_scene = defaults;
+    every_scene.domains = kDomainAll;
+    engine.set_input_options(every_scene);
+    struct SharedKey { const wchar_t* typed; const wchar_t* common; const wchar_t* scene; };
+    for (const auto& key : {SharedKey{L"zhujian", L"逐渐", L"主键"}, SharedKey{L"zixi", L"仔细", L"自习"},
+                            SharedKey{L"jianli", L"建立", L"简历"}}) {
+        const auto words = engine.lookup(key.typed);
+        REQUIRE_TRUE(words.size() >= 2);
+        REQUIRE_EQ(words[0].text, std::wstring(key.common));
+        REQUIRE_EQ(words[1].text, std::wstring(key.scene));
+        REQUIRE_TRUE(words[1].domain);
+    }
+    REQUIRE_TRUE(engine.lookup(L"xiecheng").front().text != L"协程");
+    REQUIRE_EQ(engine.lookup(L"haoxiangshi").front().text, std::wstring(L"好像是"));
+    REQUIRE_EQ(engine.lookup(L"daima").front().text, std::wstring(L"代码"));
+    REQUIRE_EQ(engine.lookup(L"yilaizhuru").front().text, std::wstring(L"依赖注入"));
     // Dropping the scenes restores the plain order at once.
     engine.set_input_options(defaults);
     REQUIRE_TRUE(!engine.lookup(L"haoxiangshi").front().domain);

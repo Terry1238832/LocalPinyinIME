@@ -5,8 +5,10 @@
 #include "../common/utf_utils.h"
 
 #include <algorithm>
+#include <bit>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 
 namespace localpinyin {
 
@@ -44,15 +46,30 @@ bool DomainLexicon::load(const std::wstring& directory, unsigned mask) {
     return !words_.empty();
 }
 
-void DomainLexicon::apply(const std::wstring& pinyin, std::vector<Candidate>& candidates, int lift) const {
+int DomainLexicon::scene_count() const noexcept {
+    return std::popcount(mask_ & static_cast<unsigned>(kDomainAll));
+}
+
+void DomainLexicon::apply(const std::wstring& pinyin, std::vector<Candidate>& candidates, int lift, int shared_guard,
+                          int shared_margin) const {
     if (words_.empty()) return;
     const auto found = words_.find(pinyin);
     if (found == words_.end()) return;
+    // Several scenes: the most common homophone outside them keeps its place
+    // when it is common enough.
+    int ceiling = std::numeric_limits<int>::max();
+    if (shared_guard > 0 && scene_count() > 1) {
+        int other = 0;
+        for (const auto& candidate : candidates)
+            if (std::find(found->second.begin(), found->second.end(), candidate.text) == found->second.end())
+                other = std::max(other, candidate.base_score);
+        if (other >= shared_guard) ceiling = other - shared_margin;
+    }
     for (const auto& word : found->second) {
         auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate& candidate) {
             return candidate.text == word;
         });
-        int floor = word.size() == 1 ? kCharacterFrequency : kWordFrequency;
+        int floor = std::min(word.size() == 1 ? kCharacterFrequency : kWordFrequency, ceiling);
         if (it == candidates.end()) {
             candidates.push_back(Candidate{word, floor, 0});
             it = std::prev(candidates.end());

@@ -31,7 +31,14 @@ public:
     // lexicon scores are kept.
     // With `lift` of 0 or more, a word the dictionary has is raised by at
     // most that much (still not past the floor).
-    void apply(const std::wstring& pinyin, std::vector<Candidate>& candidates, int lift = -1) const;
+    // With two scenes or more chosen and `shared_guard` above 0, a word is
+    // not raised past a homophone outside the scenes at least that common:
+    // it stops `shared_margin` below it, so 逐渐 stays before 主键 and 仔细
+    // before 自习. A scene chosen alone keeps the full floor.
+    void apply(const std::wstring& pinyin, std::vector<Candidate>& candidates, int lift = -1, int shared_guard = 0,
+               int shared_margin = 0) const;
+    // How many scenes are chosen.
+    [[nodiscard]] int scene_count() const noexcept;
     // The words of one pack file, in file order, for display.
     static std::vector<std::pair<std::wstring, std::wstring>> read_pack(const std::wstring& path);
 

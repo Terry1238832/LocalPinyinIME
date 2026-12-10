@@ -195,6 +195,15 @@ struct ScoreWeights {
     // How far a scene lifts a word the dictionary has, at most to the scene
     // floor (-1: to the floor).
     int domain_lift = -1;
+    // With two scenes or more, a scene word stops domain_guard_margin below
+    // a homophone outside the scenes of at least domain_guard frequency (0
+    // off). All six on, 22 of 133 common homophones came first (逐渐 lost
+    // to 主键, 仔细 to 自习, 建立 to 简历); now 92, for scene words first
+    // 97.3% -> 89.0% (first or second 97.3%). A lift of at most 1000 or
+    // 2000 kept fewer common words (71, 42) for as much; one scene alone
+    // is unchanged (97.5%).
+    int domain_guard = 7000;
+    int domain_guard_margin = 300;
     // Words that read the last syllable with a g still to come (enhen,
     // 嗯哼), after the typed reading (0 off). 3000 put 买房 over 买饭 and
     // 希望 over 洗碗 (13 of 9,831 cases ending in -an, -en, -in); 6000
@@ -520,7 +529,8 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                                 bool fuzzy, int penalty, size_t source_limit, size_t span_limit,
                                 std::vector<SegmentPath>* into = nullptr) {
             auto part_candidates = dictionary.lookup(part_pinyin);
-            if (options.domains) options.domains->apply(part_pinyin, part_candidates, weights().domain_lift);
+            if (options.domains) options.domains->apply(part_pinyin, part_candidates, weights().domain_lift, weights().domain_guard,
+                                                     weights().domain_guard_margin);
             const size_t next = offset + length;
             const bool whole = offset == 0 && next == pinyin.size();
             // What was chosen holds inside a longer input only where the
@@ -1185,7 +1195,7 @@ const std::vector<Candidate>& PinyinEngine::characters_for_initial(const std::ws
 
 std::vector<Candidate> PinyinEngine::words_for(const std::wstring& pinyin) const {
     auto words = dictionary_.lookup(pinyin);
-    domains_.apply(pinyin, words, weights().domain_lift);
+    domains_.apply(pinyin, words, weights().domain_lift, weights().domain_guard, weights().domain_guard_margin);
     return words;
 }
 
@@ -1287,6 +1297,8 @@ bool PinyinEngine::set_evaluation_weights(const std::wstring& spec) {
         else if (key == L"dom") next.domain_bonus = static_cast<int>(value);
         else if (key == L"doms") next.scene_single_whole = value != 0;
         else if (key == L"doml") next.domain_lift = static_cast<int>(value);
+        else if (key == L"domg") next.domain_guard = static_cast<int>(value);
+        else if (key == L"domgm") next.domain_guard_margin = static_cast<int>(value);
         else if (key == L"nasal") next.nasal_completion = static_cast<int>(value);
         else if (key == L"ens") next.english_short = static_cast<int>(value);
         else return false;
