@@ -61,8 +61,9 @@ public:
     // separately chosen pieces (造词) that the dictionary does not have.
     [[nodiscard]] const std::vector<std::wstring>& words_for(const std::wstring& pinyin) const;
     // Pinyin of learned phrases (two or more characters) that `input` spells
-    // from `offset`, so a sentence can use them as tokens.
-    [[nodiscard]] std::vector<std::wstring> phrase_keys_at(const std::wstring& input, size_t offset) const;
+    // from `offset`, so a sentence can use them as tokens; only those of at
+    // least `shortest` letters when given.
+    [[nodiscard]] std::vector<std::wstring> phrase_keys_at(const std::wstring& input, size_t offset, size_t shortest = 1) const;
 
 private:
     struct Record {

@@ -19,6 +19,19 @@
 #include <unordered_set>
 
 namespace localpinyin {
+
+// Scores of the character model (ContextModel::extend_score) already
+// computed, by history (at most three characters) and word. A keystroke
+// scores the last syllables' words again, mostly after the same histories,
+// and a sentence read again with a slip undone repeats most of the rest: in
+// long sentences with a slip the model took two thirds of a keystroke.
+struct LanguageScores {
+    size_t epoch = 0;
+    size_t learning_revision = 0;
+    size_t size = 0;
+    std::unordered_map<std::wstring, std::unordered_map<std::wstring, int>> after;
+};
+
 namespace {
 
 constexpr int kExactMatchBonus = 100000;
@@ -61,6 +74,7 @@ constexpr int kLeadingCorrectionMargin = 4000;
 constexpr int kCommonTypedFrequency = 8000;
 constexpr int kCorrectionMaxCost = 450;
 constexpr size_t kSentenceCorrectionDecodes = 6;
+constexpr size_t kLanguageScoreLimit = 60000;
 
 // Relative weights of the character language model (milli-nats), the lexicon
 // prior and the clause-final probability. Calibrated on held-out development
@@ -284,15 +298,27 @@ int lexical_score(const Candidate& candidate) {
     return static_cast<int>(std::log1p(static_cast<double>(frequency)) * 150) - 1450 + word_prior + frequency_prior;
 }
 
+// The character model's score of `word` after `history`, remembered in
+// `scores` when given.
+int model_score(const ContextModel& context, LanguageScores* scores, const std::wstring& history, const std::wstring& word) {
+    if (!scores) return context.extend_score(history, word);
+    auto& known = scores->after[history];
+    if (const auto found = known.find(word); found != known.end()) return found->second;
+    const int score = context.extend_score(history, word);
+    known.emplace(word, score);
+    ++scores->size;
+    return score;
+}
+
 // The character model's score of a word after `history`: for a recent word,
 // its first character in context and the rest no lower than word_floor a
 // character (ScoreWeights::word_floor). `floored`: whether that raised it.
-int word_language_score(const ContextModel& context, const std::wstring& history, const Candidate& word, bool recent,
-                        bool& floored) {
+int word_language_score(const ContextModel& context, LanguageScores* scores, const std::wstring& history, const Candidate& word,
+                        bool recent, bool& floored) {
     floored = false;
-    const int full = context.extend_score(history, word.text);
+    const int full = model_score(context, scores, history, word.text);
     if (!recent) return full;
-    const int head = context.extend_score(history, word.text.substr(0, 1));
+    const int head = model_score(context, scores, history, word.text.substr(0, 1));
     const int lowest = weights().word_floor * static_cast<int>(character_count(word.text) - 1);
     if (full - head >= lowest) return full;
     floored = true;
@@ -413,6 +439,8 @@ struct DecodeOptions {
     // here, apart from the lattice, which they would otherwise make read the
     // whole input (julen as 剧冷 hid the trailing initial, 剧了呢).
     std::vector<SegmentPath>* completed = nullptr;
+    // Non-null: character-model scores remembered across decodes.
+    LanguageScores* scores = nullptr;
 };
 
 int word_bonus(const DecodeOptions& options, const SegmentPath& path, const std::wstring& word, bool ends_input) {
@@ -490,6 +518,12 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
             start.word_before_last = options.words->previous_word(
                 std::wstring_view(preceding).substr(0, preceding.size() - start.last_word.size()));
     }
+    // Once pruning has kept a full beam at a position, a path scoring below
+    // the lowest kept is dropped by every later pruning there too (the kept
+    // ones stay ahead of it, at most two per final characters): such
+    // extensions are not built. Per position, and for `completed`.
+    std::vector<int> floors(pinyin.size() + 1, std::numeric_limits<int>::min());
+    int completed_floor = std::numeric_limits<int>::min();
     std::vector<int> split_penalties(pinyin.size() + 1);
     for (size_t start = 0; start < pinyin.size(); ++start) {
         for (size_t length = 2; length <= 6 && start + length <= pinyin.size(); ++length) {
@@ -559,6 +593,7 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
             if (part_candidates.empty()) return;
 
             auto& paths = into ? *into : dp[next];
+            int& floor = into ? completed_floor : floors[next];
             std::vector<size_t> boundaries;
             for (size_t boundary : input.boundaries) {
                 if (boundary > offset && boundary < next) boundaries.push_back(boundary - offset);
@@ -599,13 +634,14 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                 const bool han_before = before >= 0x3400 && before <= 0x9FFF;
                 for (const auto& item : prepared) {
                     bool floored = false;
-                    const int language = word_language_score(context, history, item.candidate, item.recent, floored);
+                    const int language = word_language_score(context, options.scores, history, item.candidate, item.recent, floored);
                     const int here = item.contextual_bonus > 0 && han_before &&
                                      learning.faded_steps(UserLearning::contextual_key(part_pinyin, before), item.candidate.text, now) >= 0
                                          ? item.contextual_bonus : 0;
                     const int score = path.score + item.prior + here - split_penalties[next] - weights().segment_penalty +
                                       static_cast<int>(weights().language_model * language) +
                                       word_bonus(options, path, item.candidate.text, next == pinyin.size());
+                    if (score < floor) continue;
                     SegmentPath extended{score, path.segment_count + 1,
                                          join_text(path.text, item.candidate.text, path.english_end, false),
                                          false, item.candidate.text, path.last_word, path.floored};
@@ -615,12 +651,17 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                     add_path(paths, indices, std::move(extended));
                 }
             }
-            if (paths.size() > beam * 2) prune_paths(paths, beam);
+            if (paths.size() > beam * 2) {
+                prune_paths(paths, beam);
+                if (paths.size() == beam) floor = paths.back().score;
+            }
         };
         if (!dp[offset].empty()) {
             // Literal keys, then keys that use fuzzy partners (a small penalty).
             std::vector<std::pair<std::wstring, size_t>> parts;
-            for (auto& key : dictionary.matching_pinyins_at(pinyin, offset)) {
+            // From a copied position, only keys reaching the new letters.
+            const size_t shortest = first_new_end > offset ? first_new_end - offset : 1;
+            for (auto& key : dictionary.matching_pinyins_at(pinyin, offset, shortest)) {
                 const size_t length = key.size();
                 // 嗯 (n, ng) and 呒 (m) only when typed alone: inside a sentence a
                 // lone n or m is the start of the next syllable (nihaom, 你好吗).
@@ -628,7 +669,7 @@ std::vector<std::vector<SegmentPath>> decode(const Dictionary& dictionary, const
                 parts.emplace_back(std::move(key), length);
             }
             // Learned phrases (造词) whose pinyin is not a dictionary key.
-            for (auto& key : learning.phrase_keys_at(pinyin, offset)) {
+            for (auto& key : learning.phrase_keys_at(pinyin, offset, shortest)) {
                 if (std::none_of(parts.begin(), parts.end(), [&](const auto& part) { return part.first == key; })) {
                     const size_t length = key.size();
                     parts.emplace_back(std::move(key), length);
@@ -736,7 +777,7 @@ std::vector<std::vector<SegmentPath>> decode_initials(const Dictionary& dictiona
                 const double lexical = weights().initials_lexical < 0 ? weights().lexical : weights().initials_lexical;
                 const int segment = weights().initials_segment < 0 ? weights().segment_penalty : weights().initials_segment;
                 const int score = path.score + static_cast<int>(lexical * lexical_score(word)) - segment + (word.text.size() > 1 ? weights().initials_word : 0) +
-                                  static_cast<int>(weights().language_model * context.extend_score(history, word.text)) +
+                                  static_cast<int>(weights().language_model * model_score(context, options.scores, history, word.text)) +
                                   word_bonus(options, path, word.text, next == input.size());
                 add_path(paths, indices, SegmentPath{score, path.segment_count + 1, join_text(path.text, word.text, path.english_end, false),
                                                      false, word.text, path.last_word});
@@ -1436,19 +1477,28 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
 
     const DomainLexicon* scenes = domains_.empty() ? nullptr : &domains_;
     DecodeOptions decoding{options.fuzzy, nullptr, scenes, word_model_.empty() ? nullptr : &word_model_};
+    // Scores stay while the model and the learned choices do, up to
+    // kLanguageScoreLimit (60,000 took about 9 MB; 200,000 was no faster).
+    if (!language_scores_) language_scores_ = std::make_shared<LanguageScores>();
+    if (language_scores_->epoch != decode_epoch_ || language_scores_->learning_revision != learning_.revision() ||
+        language_scores_->size > kLanguageScoreLimit) {
+        *language_scores_ = LanguageScores{decode_epoch_, learning_.revision()};
+    }
+    decoding.scores = language_scores_.get();
     if (!recent_words_.empty()) decoding.recent = &recent_words_;
     if (weights().initials_chunks > 0) {
         decoding.chunks = &initial_phrases_;
         decoding.chunk_counts = &phrase_counts_;
     }
-    // The part of an earlier lattice this input can keep.
-    const auto reusable = [&](const std::shared_ptr<DecodeCache>& cache) {
+    // The part of an earlier lattice an input can keep.
+    const auto reusable = [&](const std::shared_ptr<DecodeCache>& cache, const ParsedInput& input) {
         DecodeReuse reuse;
         if (cache && cache->context == context && cache->fuzzy == options.fuzzy &&
             cache->learning_revision == learning_.revision() && cache->epoch == decode_epoch_) {
             size_t common = 0;
             const auto& previous = cache->pinyin;
-            while (common < previous.size() && common < normalized.size() && previous[common] == normalized[common]) ++common;
+            const auto& letters = input.pinyin;
+            while (common < previous.size() && common < letters.size() && previous[common] == letters[common]) ++common;
             // A syllable spans at most six letters: positions further back keep
             // their split penalties and their words.
             size_t stable = common > kLongestSyllable ? common - kLongestSyllable : 0;
@@ -1457,14 +1507,14 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
                 for (size_t boundary : all) if (boundary <= stable + kLongestSyllable) kept.push_back(boundary);
                 return kept;
             };
-            if (boundaries_before(cache->boundaries) != boundaries_before(parsed.boundaries)) stable = 0;
+            if (boundaries_before(cache->boundaries) != boundaries_before(input.boundaries)) stable = 0;
             if (stable > 0) reuse = DecodeReuse{&cache->lattice, stable};
         }
         return reuse;
     };
     std::vector<SegmentPath> completed;
     decoding.completed = &completed;
-    auto dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, decoding, reusable(decode_cache_));
+    auto dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, decoding, reusable(decode_cache_, parsed));
     decoding.completed = nullptr;
     if (!decode_cache_) decode_cache_ = std::make_shared<DecodeCache>();
     *decode_cache_ = DecodeCache{normalized, parsed.boundaries, context, options.fuzzy, learning_.revision(), decode_epoch_, dp};
@@ -1551,7 +1601,7 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
         slip_decoding.chunks = nullptr;
         slip_decoding.english = nullptr;
         slip_decoding.slip_from = &literal;
-        auto slip_dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, slip_decoding, reusable(slip_cache_));
+        auto slip_dp = decode(dictionary_, ranker_, learning_, context_model_, parsed, context, slip_decoding, reusable(slip_cache_, parsed));
         const int penalty = !literal.back().empty() ? weights().slip_spelled
                           : typing_syllable ? weights().slip_typing
                           : weights().slip_tail > 0 && read_tail() ? weights().slip_tail : 0;
@@ -1666,6 +1716,10 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
         if (candidates.empty() && normalized.size() >= 6) {
             const size_t first = reach > 0 ? reach - 1 : 0;
             size_t decoded = 0;
+            // Each sentence keeps its lattice: the next keystroke brings the
+            // same corrections one letter longer, and decoding each of them
+            // whole again took up to 0.7 s a keystroke in long sentences.
+            std::vector<std::shared_ptr<DecodeCache>> kept;
             for (const auto& correction : spelling_corrections_near(normalized, first, std::min(normalized.size(), reach + 5), false)) {
                 if (decoded >= kSentenceCorrectionDecodes) break;
                 if (!EnglishTerms::reads_as_pinyin(correction.pinyin)) continue;
@@ -1673,14 +1727,25 @@ std::vector<Candidate> PinyinEngine::lookup_pinyin(const std::wstring& pinyin, c
                 const auto corrected = parse_input(correction.pinyin);
                 DecodeOptions corrected_decoding{options.fuzzy, nullptr, scenes, decoding.words};
                 corrected_decoding.recent = decoding.recent;
-                auto corrected_dp = decode(dictionary_, ranker_, learning_, context_model_, corrected, context, corrected_decoding);
+                corrected_decoding.scores = decoding.scores;
+                // The longest start already read: this correction's lattice
+                // from an earlier keystroke, or the input's own before the slip.
+                auto reuse = reusable(decode_cache_, corrected);
+                for (const auto& cache : correction_caches_) {
+                    const auto earlier = reusable(cache, corrected);
+                    if (earlier.stable > reuse.stable) reuse = earlier;
+                }
+                auto corrected_dp = decode(dictionary_, ranker_, learning_, context_model_, corrected, context, corrected_decoding, reuse);
                 for (size_t index = 0; index < std::min<size_t>(2, corrected_dp.back().size()); ++index) {
                     auto candidate = candidate_from_path(corrected_dp.back()[index], context_model_);
                     candidate.segmentation_penalty = correction.cost;
                     candidate.correction = true;
                     candidates.push_back(std::move(candidate));
                 }
+                kept.push_back(std::make_shared<DecodeCache>(DecodeCache{correction.pinyin, corrected.boundaries, context, options.fuzzy,
+                                                                         learning_.revision(), decode_epoch_, std::move(corrected_dp)}));
             }
+            if (!kept.empty()) correction_caches_ = std::move(kept);
         }
     }
     for (auto& candidate : slipped) candidates.push_back(std::move(candidate));

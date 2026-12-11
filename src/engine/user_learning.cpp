@@ -126,10 +126,10 @@ const std::vector<std::wstring>& UserLearning::words_for(const std::wstring& pin
     return found == words_by_pinyin_.end() ? none : found->second;
 }
 
-std::vector<std::wstring> UserLearning::phrase_keys_at(const std::wstring& input, size_t offset) const {
+std::vector<std::wstring> UserLearning::phrase_keys_at(const std::wstring& input, size_t offset, size_t shortest) const {
     std::vector<std::wstring> keys;
     if (phrase_keys_.empty() || offset >= input.size()) return keys;
-    for (size_t length = std::min(longest_phrase_key_, input.size() - offset); length > 0; --length) {
+    for (size_t length = std::min(longest_phrase_key_, input.size() - offset); length > 0 && length >= shortest; --length) {
         std::wstring key = input.substr(offset, length);
         if (phrase_keys_.contains(key)) keys.push_back(std::move(key));
     }

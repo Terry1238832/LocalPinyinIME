@@ -78,7 +78,9 @@ public:
     [[nodiscard]] static bool is_syllable(const std::wstring& pinyin);
     // True when `pinyin` begins (or is) a legal syllable, e.g. zh, shu, xia.
     [[nodiscard]] static bool is_syllable_prefix(const std::wstring& pinyin);
-    [[nodiscard]] std::vector<std::wstring> matching_pinyins_at(const std::wstring& input, size_t offset) const;
+    // Keys `input` spells from `offset`, longest first; only those of at
+    // least `shortest` letters when given.
+    [[nodiscard]] std::vector<std::wstring> matching_pinyins_at(const std::wstring& input, size_t offset, size_t shortest = 1) const;
     // Keys reachable from `offset` when typed syllables stand for their fuzzy
     // partners (fuzzy_pinyin.h), as (key, typed length). Only keys that use at
     // least one partner; matching_pinyins_at finds the literal ones. Typed

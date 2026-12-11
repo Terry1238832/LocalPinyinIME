@@ -22,6 +22,8 @@
 
 namespace localpinyin {
 
+struct LanguageScores;
+
 class PinyinEngine {
 public:
     PinyinEngine();
@@ -128,6 +130,13 @@ private:
     mutable std::shared_ptr<DecodeCache> decode_cache_;
     mutable std::shared_ptr<DecodeCache> initials_cache_;
     mutable std::shared_ptr<DecodeCache> slip_cache_;
+    // The lattices of the sentences last read with a slip undone where the
+    // input stops reading (lookup_pinyin): the next keystroke brings the same
+    // corrections one letter longer.
+    mutable std::vector<std::shared_ptr<DecodeCache>> correction_caches_;
+    // Character-model scores already computed, kept while the model and the
+    // learned choices stay the same (see pinyin_engine.cpp).
+    mutable std::shared_ptr<LanguageScores> language_scores_;
     size_t decode_epoch_ = 0;
     std::wstring context_path_;
     EnglishTerms english_;

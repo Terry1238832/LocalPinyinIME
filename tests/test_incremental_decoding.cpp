@@ -26,7 +26,10 @@ std::vector<std::wstring> texts(const std::vector<localpinyin::Candidate>& candi
 
 // Each keystroke reuses the previous keystroke's sentence lattice. Typing a
 // sentence letter by letter, deleting back and typing on, and changing the
-// preceding text must give exactly what decoding that input afresh gives.
+// preceding text must give exactly what decoding that input afresh gives. So
+// must a sentence the input stops reading at a slip, read again with the slip
+// undone: each corrected reading keeps its lattice for the next keystroke,
+// and the character model's scores are remembered.
 int main() {
     const auto root = use_temp_user_lexicon_override();
     const auto resources = executable_directory();
@@ -41,6 +44,11 @@ int main() {
     for (size_t end = sentence.size() - 1; end >= sentence.size() - 9; --end) steps.push_back({sentence.substr(0, end), L""});
     for (const auto* tail : {L"n", L"ni", L"nim", L"nime", L"nimen"})
         steps.push_back({sentence.substr(0, sentence.size() - 9) + tail, L""});
+    // yng for ying: nothing reads past it.
+    const std::wstring slipped = L"wobuzhidaozhejuhuaynggaizenmelijie";
+    for (size_t end = 1; end <= slipped.size(); ++end) steps.push_back({slipped.substr(0, end), L""});
+    for (size_t end = slipped.size() - 1; end >= slipped.size() - 4; --end) steps.push_back({slipped.substr(0, end), L""});
+    steps.push_back({slipped + L"a", L""});
     // Typed boundaries and a change of preceding text.
     steps.push_back({L"xi'an'shi", L""});
     steps.push_back({L"xi'an'shi'de", L""});

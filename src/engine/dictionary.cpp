@@ -878,12 +878,12 @@ std::vector<Dictionary::SlipMatch> Dictionary::slip_matches_at(const std::wstrin
     return matches;
 }
 
-std::vector<std::wstring> Dictionary::matching_pinyins_at(const std::wstring& input, size_t offset) const {
+std::vector<std::wstring> Dictionary::matching_pinyins_at(const std::wstring& input, size_t offset, size_t shortest) const {
     std::vector<std::wstring> matches;
     if (offset >= input.size()) return matches;
     // At most input length hash probes, rather than a complete dictionary scan
     // for every character of every keystroke.
-    for (size_t length = std::min(max_key_length_, input.size() - offset); length > 0; --length) {
+    for (size_t length = std::min(max_key_length_, input.size() - offset); length > 0 && length >= shortest; --length) {
         std::wstring key = input.substr(offset, length);
         if (entries_.contains(key)) matches.push_back(std::move(key));
     }
