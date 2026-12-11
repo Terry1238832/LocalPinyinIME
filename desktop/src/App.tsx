@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark, Icon, type IconName } from './icons';
 import { asError, CandidateStyleContext, ErrorNotice } from './components';
 import { AppearancePage, InputPage, LearningPage, AboutPage } from './pages';
@@ -39,6 +39,10 @@ function BootScreen() {
 
 export default function App() {
   const [page, setPage] = useState<PageId>('appearance');
+  // The window opens on its first page alone; the others are drawn right
+  // after it is on screen (or at once when chosen), so opening does not wait
+  // for seven pages.
+  const [mounted, setMounted] = useState<ReadonlySet<PageId>>(() => new Set([page]));
   const [state, setState] = useState<AppState | null>(() => window.localPinyin?.initialState ?? null);
   const [entries, setEntries] = useState<UserEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +77,8 @@ export default function App() {
     try {
       if (!window.localPinyin) throw new Error('无法连接本地输入引擎，请关闭设置后重新打开。');
       const snapshot = await window.localPinyin.getState();
-      setState(snapshot);
+      // The same settings the window opened with: nothing to draw again.
+      setState(previous => previous && JSON.stringify(previous) === JSON.stringify(snapshot) ? previous : snapshot);
       try {
         const result = await window.localPinyin.listUserLexicon();
         setEntries(result.entries);
@@ -117,7 +122,19 @@ export default function App() {
     return () => window.removeEventListener('resize', measure);
   }, [page, state !== null]);
 
-  const go = (id: PageId) => { setPage(id); content.current?.scrollTo({ top: 0 }); };
+  const go = (id: PageId) => {
+    setMounted(previous => previous.has(id) ? previous : new Set(previous).add(id));
+    setPage(id);
+    content.current?.scrollTo({ top: 0 });
+  };
+  const ready = state !== null;
+  useEffect(() => {
+    if (!ready) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => startTransition(() => setMounted(new Set(navigation.map(item => item.id)))));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready]);
   useEffect(() => {
     if (!state || tourChecked.current || (state.settings.clipboardHistory === 'ask' && askClipboard)) return;
     tourChecked.current = true;
@@ -252,13 +269,13 @@ export default function App() {
       <main className="main-content" ref={content} id="app-content" tabIndex={-1} aria-busy={loading}>
         {!state ? <div className="connection-state"><span className="connection-icon"><Icon name="keyboard" size={26} /></span><h1>{loading ? '正在打开设置' : '暂时无法打开设置'}</h1><p>{loading ? '正在读取本机设置与词库。' : '本地输入引擎没有响应，请重试。'}</p><ErrorNotice message={error} />{!loading && <button className="button primary" onClick={() => void refresh()}>重新连接</button>}</div> : <div className="page-frame">
           <div className="global-message"><ErrorNotice message={error} /></div>
-          <section id="page-appearance" className="page" hidden={page !== 'appearance'}><AppearancePage state={state} saving={saving} saveSettings={saveSettings} /></section>
-          <section id="page-input" className="page" hidden={page !== 'input'}><InputPage state={state} saving={saving} saveSettings={saveSettings} /></section>
-          <section id="page-english" className="page" hidden={page !== 'english'}><EnglishPage state={state} saving={saving} saveSettings={saveSettings} /></section>
-          <section id="page-panel" className="page" hidden={page !== 'panel'}><PanelPage state={state} saving={saving} saveSettings={saveSettings} notify={setNotice} /></section>
-          <section id="page-dictionary" className="page" hidden={page !== 'dictionary'}><DictionaryPage state={state} entries={entries} onEntries={updateEntries} loadError={lexiconError} notify={setNotice} /></section>
-          <section id="page-learning" className="page" hidden={page !== 'learning'}><LearningPage state={state} onState={setState} notify={setNotice} /></section>
-          <section id="page-about" className="page" hidden={page !== 'about'}><AboutPage state={state} update={update} notify={setNotice} onTour={() => setTour(true)} /></section>
+          <section id="page-appearance" className="page" hidden={page !== 'appearance'}>{mounted.has('appearance') && <AppearancePage state={state} saving={saving} saveSettings={saveSettings} />}</section>
+          <section id="page-input" className="page" hidden={page !== 'input'}>{mounted.has('input') && <InputPage state={state} saving={saving} saveSettings={saveSettings} />}</section>
+          <section id="page-english" className="page" hidden={page !== 'english'}>{mounted.has('english') && <EnglishPage state={state} saving={saving} saveSettings={saveSettings} />}</section>
+          <section id="page-panel" className="page" hidden={page !== 'panel'}>{mounted.has('panel') && <PanelPage state={state} saving={saving} saveSettings={saveSettings} notify={setNotice} />}</section>
+          <section id="page-dictionary" className="page" hidden={page !== 'dictionary'}>{mounted.has('dictionary') && <DictionaryPage state={state} entries={entries} onEntries={updateEntries} loadError={lexiconError} notify={setNotice} />}</section>
+          <section id="page-learning" className="page" hidden={page !== 'learning'}>{mounted.has('learning') && <LearningPage state={state} onState={setState} notify={setNotice} />}</section>
+          <section id="page-about" className="page" hidden={page !== 'about'}>{mounted.has('about') && <AboutPage state={state} update={update} notify={setNotice} onTour={() => setTour(true)} />}</section>
         </div>}
       </main>
     </div>

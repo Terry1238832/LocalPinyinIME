@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { prepareTestData } = require('./test-data.cjs');
 const zlib = require('node:zlib');
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -18,14 +19,14 @@ const desktop = path.resolve(cli.app || path.join(__dirname, '..'));
 const source = path.resolve(__dirname, '../..');
 const expectedVersion = JSON.parse(fs.readFileSync(path.join(source, 'desktop/package.json'), 'utf8')).version;
 const output = path.resolve(cli.output || path.join(source, '.build/electron-ui'));
-const data = path.resolve(cli.data || path.join(output, `isolated-data-${Date.now()}`));
+// The same folder every run (tests/test-data.cjs), emptied first.
+const data = path.resolve(cli.data || path.join(output, 'isolated-data'));
 const bridge = path.resolve(cli.bridge || path.join(source, '.build/bin/LocalPinyinSettingsBridge.exe'));
 const executable = path.resolve(cli.executable || path.join(desktop, 'node_modules/electron/dist/electron.exe'));
 const { _electron } = require(process.env.LOCALPINYINIME_PLAYWRIGHT_MODULE || 'playwright');
 
 fs.mkdirSync(output, { recursive: true });
-assert(!fs.existsSync(data) || fs.readdirSync(data).length === 0, 'Choose a fresh --data directory; this suite never replaces existing data.');
-fs.mkdirSync(data, { recursive: true });
+prepareTestData(data);
 assert(fs.existsSync(bridge), `Missing native bridge: ${bridge}`);
 assert(fs.existsSync(executable), `Missing Electron executable: ${executable}`);
 
@@ -115,6 +116,30 @@ const pages = [
   { id: 'panel', label: '工具面板', heading: '工具面板' },
   { id: 'english', label: '英文', heading: '本地英文' },
 ];
+
+// The built-in dictionary as the settings bridge counts it (DictionaryCatalog::count
+// in src/settings/dictionary_catalog.cpp): each layer's valid "pinyin, word, weight"
+// rows, and the distinct pinyin/word pairs over the three layers. Counted from
+// resources/dictionary, so the check follows each lexicon update (1.17.0 and
+// 1.18.0 added 490 words) instead of a number written down once.
+function builtinDictionaryCounts() {
+  const trim = text => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  const pairs = new Set();
+  const counts = {};
+  for (const [layer, file] of [['standard', 'standard_zh_pinyin.tsv'], ['core', 'core_zh_pinyin.tsv'], ['local', 'local_core_zh_pinyin.tsv']]) {
+    counts[layer] = 0;
+    for (const raw of fs.readFileSync(path.join(source, 'resources/dictionary', file), 'utf8').split('\n')) {
+      const line = trim(raw);
+      if (!line || line.startsWith('#')) continue;
+      const fields = line.split('\t').map(trim);
+      if (fields.length !== 3 || !fields[0] || !fields[1] || !/^[+-]?\d+$/.test(fields[2]) ||
+          Number(fields[2]) < 0 || Number(fields[2]) > 2147483647) continue;
+      pairs.add(`${fields[0]}\t${fields[1]}`);
+      counts[layer]++;
+    }
+  }
+  return { total: pairs.size, ...counts };
+}
 
 // PNG decoding stays in the test, so no image package is required to reject blank captures.
 function imageStats(bytes) {
@@ -409,7 +434,7 @@ async function run() {
     const initial = await state();
     assert.equal(initial.version, expectedVersion);
     assert.equal(initial.settings.predictionEnabled, false, 'Next-word suggestions are opt-in on fresh installations.');
-    assert.equal(initial.dictionary.total, 328270, `The ${expectedVersion} built-in resources were not loaded.`);
+    assert.deepEqual(initial.dictionary, builtinDictionaryCounts(), `The ${expectedVersion} built-in resources were not loaded.`);
     report.dictionary = initial.dictionary;
     assert.equal(path.resolve(initial.dataDirectory), path.join(data, 'LocalPinyinIME'));
     assert.deepEqual((await api('listUserLexicon')).entries, []);
@@ -603,12 +628,30 @@ async function run() {
     // Four cards in view, the first group; the arrows turn to the next four.
     assert.equal(await page.locator('.style-viewport .style-card').count(), candidateStyleOrder.length);
     const inView = async () => (await Promise.all(candidateStyleOrder.map(styleCardInView))).map((shown, index) => shown ? candidateStyleOrder[index] : null).filter(Boolean);
+    // The dot turns at once; the smooth scroll ends later. Wait until it has
+    // stopped: the group's page (its cards sit 3 px inside it) within a pixel
+    // of the viewport's left edge and the scroll position the same for two
+    // frames in a row. Coming back from the right, "first card under 6 px
+    // away" also held a few pixels before the cards were all in view.
     const groupInView = async index => {
       await page.waitForFunction(index => document.querySelectorAll('.carousel-dots i')[index]?.classList.contains('on'), index);
-      await page.waitForFunction(style => {
-        const card = document.querySelector(`.style-viewport .style-card:has(input[value="${style}"])`).getBoundingClientRect();
-        return Math.abs(card.left - document.querySelector('.style-viewport').getBoundingClientRect().left) < 6;
-      }, candidateStyleGroups[index][0]);
+      const unsettled = await page.evaluate(index => new Promise(resolve => {
+        const view = document.querySelector('.style-viewport');
+        const group = view.querySelector(`.style-page[data-group="${index}"]`);
+        const deadline = performance.now() + 5000;
+        let last = NaN;
+        let still = 0;
+        const frame = () => {
+          const offset = group.getBoundingClientRect().left - view.getBoundingClientRect().left;
+          still = view.scrollLeft === last ? still + 1 : 0;
+          last = view.scrollLeft;
+          if (Math.abs(offset) <= 1 && still >= 2) resolve(null);
+          else if (performance.now() > deadline) resolve({ offset, scrollLeft: view.scrollLeft, width: view.clientWidth });
+          else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }), index);
+      assert.equal(unsettled, null, `The carousel did not settle on group ${index + 1}: ${JSON.stringify(unsettled)}`);
       assert.deepEqual(await inView(), candidateStyleGroups[index]);
     };
     const category = name => page.getByRole('group', { name: '风格分类', exact: true }).getByRole('button', { name: new RegExp(`^${name}`) });

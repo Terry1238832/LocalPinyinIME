@@ -16,8 +16,10 @@
 
 #include <msctf.h>
 
+#include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace localpinyin {
@@ -420,7 +422,17 @@ private:
     size_t selected_index_ = 0;
     std::vector<UINT> candidate_page_indices_;
     bool host_page_indices_ = false;
-    PinyinEngine engine_;
+    // The engine reads its dictionary and models (about a second) on a
+    // thread of its own, started with this service: activating the input
+    // method in an application that just started does not hold up its
+    // window. The first key waits for what is left.
+    void start_engine_loading();
+    [[nodiscard]] PinyinEngine& engine() const;
+    // The engine if it has finished loading, without waiting; else null.
+    [[nodiscard]] PinyinEngine* loaded_engine() const;
+    mutable std::unique_ptr<PinyinEngine> engine_;
+    mutable std::future<std::unique_ptr<PinyinEngine>> engine_loading_;
+    mutable std::thread engine_loader_;
     SettingsStore settings_store_;
     CompositionManager composition_;
     CandidateWindow candidate_window_;

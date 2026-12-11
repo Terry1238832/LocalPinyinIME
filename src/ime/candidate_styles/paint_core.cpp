@@ -173,8 +173,8 @@ void settings_gear(const CandidatePaintContext& context, float radius) {
     const RECT rect = layout.action_button_rect;
     // The hollow parts of the gear are drawn in the fill behind them.
     COLORREF fill = palette.background;
-    if (state.settings_hot || state.settings_pressed) {
-        fill = state.settings_pressed ? palette.pressed_background : palette.hover_background;
+    if (state.settings_hot || state.settings_pressed || state.settings_opening) {
+        fill = state.settings_pressed || state.settings_opening ? palette.pressed_background : palette.hover_background;
         canvas.rounded(rect, radius, fill, fill);
     } else if (palette.surface_top != palette.background) {
         // On a shaded surface, match the shade at the gear's height.
@@ -186,14 +186,15 @@ void settings_gear(const CandidatePaintContext& context, float radius) {
                    mix(GetGValue(palette.surface_top), GetGValue(palette.background)),
                    mix(GetBValue(palette.surface_top), GetBValue(palette.background)));
     }
-    // Gear: eight rounded teeth around a ring with a hollow centre.
-    const COLORREF color = state.settings_hot ? palette.text : palette.control;
+    // Gear: eight rounded teeth around a ring with a hollow centre. While
+    // settings opens it takes the focus color and turns.
+    const COLORREF color = state.settings_opening ? palette.focus_bar : state.settings_hot ? palette.text : palette.control;
     const float cx = (rect.left + rect.right) / 2.0f;
     const float cy = (rect.top + rect.bottom) / 2.0f;
     const float u = (rect.right - rect.left) / 24.0f;
     const float stroke = (std::max)(1.2f, u * 1.5f);
     for (int tooth = 0; tooth < 8; ++tooth) {
-        const float angle = tooth * 3.14159265f / 4.0f;
+        const float angle = tooth * 3.14159265f / 4.0f + (state.settings_opening ? state.settings_turn : 0.0f);
         const float c = std::cos(angle), s = std::sin(angle);
         canvas.line(cx + c * u * 5.0f, cy + s * u * 5.0f, cx + c * u * 7.2f, cy + s * u * 7.2f, color, stroke * 1.35f);
     }

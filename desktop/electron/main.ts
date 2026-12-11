@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { candidateStyleIds, clipboardRetentionChoices, type AppState, type Settings } from '../src/types';
 import { exportBackup, inspectBackup, importBackup } from './backup';
@@ -11,7 +11,39 @@ import { bridgeWithInput, VaultSession } from './vault';
 import { checkForUpdate, downloadUpdate, initUpdates, installUpdate, releasePage, scheduleAutoCheck, setAutoCheck,
   updateStatus } from './updates';
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+// How fast settings opens (desktop/tests/settings-startup-timing.py): with
+// LOCALPINYINIME_STARTUP_TRACE naming a file, each step is added to it as a
+// line of JSON, its time in milliseconds since 1970.
+const traceFile = process.env.LOCALPINYINIME_STARTUP_TRACE;
+function trace(event: string, detail: Record<string, unknown> = {}) {
+  if (!traceFile) return;
+  try { appendFileSync(traceFile, JSON.stringify({ event, at: Date.now(), pid: process.pid, ...detail }) + '\n'); }
+  catch { /* only a measurement */ }
+}
+trace('main', { processStart: Math.round(performance.timeOrigin) });
+// The page's own times: its first paint, when the settings are in the page,
+// and the frame after that (no frames while the window is covered).
+const pageTimes = `new Promise(resolve => {
+  const paint = name => performance.getEntriesByType('paint').find(entry => entry.name === name)?.startTime;
+  const finish = () => { const usable = performance.now(); let sent = false;
+    const navigation = performance.getEntriesByType('navigation')[0];
+    const script = performance.getEntriesByName('localpinyin:script')[0]?.startTime;
+    const send = painted => { if (sent) return; sent = true; resolve({ origin: Math.round(performance.timeOrigin),
+      firstPaint: paint('first-paint'), contentfulPaint: paint('first-contentful-paint'), html: navigation?.responseEnd,
+      parsed: navigation?.domInteractive, script, usable, painted }); };
+    requestAnimationFrame(() => requestAnimationFrame(() => send(performance.now()))); setTimeout(() => send(undefined), 2000); };
+  if (document.querySelector('.app-shell')) finish();
+  else { const observer = new MutationObserver(() => { if (document.querySelector('.app-shell')) { observer.disconnect(); finish(); } });
+    observer.observe(document, { childList: true, subtree: true }); } })`;
+function tracePage(target: BrowserWindow) {
+  if (!traceFile) return;
+  target.webContents.once('did-finish-load', () => {
+    trace('loaded');
+    void target.webContents.executeJavaScript(pageTimes).then(times => trace('usable', times)).catch(() => undefined);
+  });
+}
+// codeCache: V8 keeps the page's compiled scripts between launches.
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
 app.setName('本地拼音设置');
 const dataRoot = process.env.LOCALPINYINIME_LOCALAPPDATA || process.env.LOCALAPPDATA || app.getPath('appData');
 app.setPath('userData', path.join(dataRoot, 'LocalPinyinIME', 'desktop'));
@@ -68,6 +100,8 @@ function fromSettings(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent
 function handle(channel: string, callback: (...args: unknown[]) => unknown) {
   ipcMain.handle('localpinyin:' + channel, (event, ...args) => {
     if (!fromSettings(event)) throw new Error('请求来源无效。');
+    // Anything else the page asks may change what a read would return.
+    if (channel !== 'state') launchState = null;
     return callback(...args);
   });
 }
@@ -77,15 +111,25 @@ let latestSettings: Settings | null = null;
 async function state(): Promise<AppState> {
   const result = await bridge<AppState>('state');
   latestSettings = result.settings;
+  bootstrap = result;
+  launchState = null;
   nativeTheme.themeSource = result.settings.theme;
   window?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0f131b' : '#f4f3ef');
   panel?.window?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#16181c' : '#f6f7f9');
   return result;
 }
 // One read at a time: the window's first request takes the read started at
-// launch instead of starting another.
+// launch instead of starting another, also when that read has just finished
+// (once, and only if nothing has been asked or changed since). Every later
+// request reads again.
 let pendingState: Promise<AppState> | null = null;
+let launchState: AppState | null = null;
+let launchStateAt = 0;
+const LAUNCH_STATE_MS = 3000;
 function sharedState(): Promise<AppState> {
+  const handoff = launchState;
+  launchState = null;
+  if (!pendingState && handoff && Date.now() - launchStateAt < LAUNCH_STATE_MS) return Promise.resolve(handoff);
   if (!pendingState) {
     pendingState = state();
     const clear = () => { pendingState = null; };
@@ -264,6 +308,7 @@ function openPanel(target: PanelTarget) {
 async function openSettings() {
   if (window) {
     if (!hidden) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); }
+    trace('shown');
     return;
   }
   // Shown at once: the page draws its loading screen first and asks for the
@@ -275,6 +320,8 @@ async function openSettings() {
       nodeIntegration: false, webSecurity: true, backgroundThrottling: !hidden, offscreen: hidden, spellcheck: false,
       devTools: !app.isPackaged } });
   window = created;
+  trace('window');
+  tracePage(created);
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   created.webContents.on('will-navigate', event => event.preventDefault());
   created.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -297,6 +344,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   const initialPanel = panelArguments(linkArguments(process.argv));
   app.on('second-instance', (_event, argv) => {
+    trace('second-instance');
     const target = panelArguments(linkArguments(argv));
     if (target) openPanel(target);
     else if (argv.includes('--first-run')) { if (latestSettings?.clipboardHistory === 'ask') void openSettings(); }
@@ -307,13 +355,17 @@ else {
   const initialState = bridge<AppState>('state');
   initialState.catch(() => undefined);
   pendingState = initialState.then(result => {
+    trace('state');
     bootstrap = result;
+    launchState = result;
+    launchStateAt = Date.now();
     latestSettings = result.settings;
     if (app.isReady()) nativeTheme.themeSource = result.settings.theme;
     return result;
   });
   pendingState.then(() => { pendingState = null; }, () => { pendingState = null; });
   app.whenReady().then(async () => {
+    trace('ready');
     nativeTheme.themeSource = savedTheme();
     const dist = path.join(app.getAppPath(), 'dist');
     protocol.handle('app', async request => {
@@ -347,14 +399,15 @@ else {
         !details.url.startsWith('blob:app://local/') });
     });
     installHandlers();
-    // Before the window: its first request for the update status gets the
-    // saved preferences (only a small file is read).
-    await initUpdates(status => window?.webContents.send('localpinyin:update-status', status));
     // A plain launch opens the window at once. The installer's --first-run
     // waits for the settings: it opens the window only while the clipboard
     // question is unanswered (below).
     const settingsFirst = !initialPanel && !process.argv.includes('--first-run');
     if (settingsFirst) void openSettings();
+    // The page asks for the update status only once its script runs; until
+    // the saved preferences are read (a small file) it is told 'idle', and
+    // reading them sends it the status.
+    await initUpdates(status => window?.webContents.send('localpinyin:update-status', status));
     bootstrap = await initialState;
     latestSettings = bootstrap.settings;
     nativeTheme.themeSource = bootstrap.settings.theme;
@@ -373,6 +426,7 @@ else {
     panel.handle('vault-copy', (value) => vault.copy(value));
     installClipboardHandlers({ panel, dataDirectory, bridge, settings: currentSettings,
       saveSettings: async (patch) => {
+        launchState = null;
         const current = await currentSettings();
         const next = { ...current, ...patch };
         await bridge('save-settings', [next.theme, String(next.textSize), String(next.shiftToggleEnabled), String(next.predictionEnabled),

@@ -15,6 +15,7 @@
 #include <array>
 #include <cwchar>
 #include <cwctype>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <wrl/client.h>
 
 namespace localpinyin {
@@ -69,6 +71,7 @@ constexpr int kWarmUpTask = 5;
 constexpr UINT kWarmUpStartMs = 400;
 constexpr UINT kWarmUpStepMs = 15;
 constexpr UINT kWarmUpWhileTypingMs = 300;
+constexpr UINT kWarmUpLoadingMs = 100;
 // A copied record leaves the clipboard after this long, if still there.
 constexpr UINT kSecretClipboardMs = 45 * 1000;
 // WM_COPYDATA from the tool panel: the session token, a line break, the text.
@@ -517,6 +520,7 @@ DWORD WINAPI translation_thread(void* parameter) {
 
 TextService::TextService() {
     dll_add_ref();
+    start_engine_loading();
     candidate_window_.set_async_callback([this](WPARAM serial) { finish_translation(serial); });
     candidate_window_.set_copydata_callback([this](const COPYDATASTRUCT& data) { return accept_panel_message(data); });
     candidate_window_.set_selection_callback([this](size_t index) { accept_candidate_from_ui(index); });
@@ -547,6 +551,44 @@ TextService::TextService() {
     });
 }
 
+void TextService::start_engine_loading() {
+    std::packaged_task<std::unique_ptr<PinyinEngine>()> task([] {
+        const ULONGLONG start = GetTickCount64();
+        auto engine = std::make_unique<PinyinEngine>();
+        log_status(L"engine", L"loaded in " + std::to_wstring(GetTickCount64() - start) + L" ms");
+        return engine;
+    });
+    engine_loading_ = task.get_future();
+    // Without a thread to spare the task never runs: engine() loads it then.
+    try {
+        engine_loader_ = std::thread(std::move(task));
+    } catch (const std::system_error&) {
+    }
+}
+
+PinyinEngine& TextService::engine() const {
+    if (!engine_) {
+        if (engine_loader_.joinable()) engine_loader_.join();
+        if (engine_loading_.valid()) {
+            try {
+                engine_ = engine_loading_.get();
+            } catch (...) {
+                log_status(L"engine", L"loading on its own thread failed; loading here");
+            }
+        }
+        if (!engine_) engine_ = std::make_unique<PinyinEngine>();
+    }
+    return *engine_;
+}
+
+PinyinEngine* TextService::loaded_engine() const {
+    if (!engine_ && engine_loading_.valid() &&
+        engine_loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return nullptr;
+    }
+    return &engine();
+}
+
 void TextService::set_key_state_reader_for_testing(KeyStateReader reader,
                                                    void* context) noexcept {
     key_state_reader_ = reader;
@@ -554,6 +596,8 @@ void TextService::set_key_state_reader_for_testing(KeyStateReader reader,
 }
 
 TextService::~TextService() {
+    // The engine's thread uses nothing of this service, but has to end first.
+    if (engine_loader_.joinable()) engine_loader_.join();
     cancel_translation();
     candidate_window_.set_async_callback({});
     candidate_window_.set_copydata_callback({});
@@ -726,7 +770,13 @@ void TextService::schedule_warm_up(UINT delay_ms) {
             schedule_warm_up(kWarmUpWhileTypingMs);
             return;
         }
-        if (engine_.warm_up_step()) schedule_warm_up(kWarmUpStepMs);
+        // Still loading: come back once it is done.
+        PinyinEngine* engine = loaded_engine();
+        if (!engine) {
+            schedule_warm_up(kWarmUpLoadingMs);
+            return;
+        }
+        if (engine->warm_up_step()) schedule_warm_up(kWarmUpStepMs);
     });
 }
 
@@ -1951,7 +2001,7 @@ bool TextService::handle_chinese_key(ITfContext* context, WPARAM wparam, BOOL* e
         const bool literal = letter_is_literal();
         if (literal && composing_.empty()) return false;
         if (composing_.empty()) {
-            if (engine_.refresh_user_lexicon_if_needed(false).reloaded) schedule_warm_up(kWarmUpStartMs);
+            if (engine().refresh_user_lexicon_if_needed(false).reloaded) schedule_warm_up(kWarmUpStartMs);
             set_composition_context(context);
             preceding_committed_text_.clear();
             if (!secure_mode_) {
@@ -2083,11 +2133,11 @@ void TextService::refresh_candidates() {
         refresh_english_candidates();
         return;
     }
-    if (engine_.refresh_user_lexicon_if_needed(!composing_.empty()).reloaded) schedule_warm_up(kWarmUpStartMs);
+    if (engine().refresh_user_lexicon_if_needed(!composing_.empty()).reloaded) schedule_warm_up(kWarmUpStartMs);
     // Fuzzy pinyin, corrections, mixed input and double pinyin follow the
     // saved options on every key, like the candidate window's appearance.
     const auto options = settings_store_.load_input_mode_options().engine;
-    engine_.set_input_options(options);
+    engine().set_input_options(options);
     if (composition_has_literal_letters()) {
         // Shift-typed English: the text as typed first (Space commits it as
         // before), and with mixed input on, the pinyin before it converted
@@ -2096,7 +2146,7 @@ void TextService::refresh_candidates() {
         const auto first_upper = std::find_if(composing_.begin(), composing_.end(),
                                               [](wchar_t ch) { return ch >= L'A' && ch <= L'Z'; }) - composing_.begin();
         if (options.mixed_english && options.double_pinyin == DoublePinyinScheme::None && first_upper > 0) {
-            const auto head = engine_.lookup(composing_.substr(0, static_cast<size_t>(first_upper)), preceding_committed_text_);
+            const auto head = engine().lookup(composing_.substr(0, static_cast<size_t>(first_upper)), preceding_committed_text_);
             if (!head.empty() && !head.front().consumed_pinyin &&
                 std::any_of(head.front().text.begin(), head.front().text.end(), [](wchar_t ch) { return ch >= 0x3400; })) {
                 candidates_.push_back(Candidate{head.front().text + L' ' + composing_.substr(static_cast<size_t>(first_upper)), 2, 0});
@@ -2104,7 +2154,7 @@ void TextService::refresh_candidates() {
         }
         return;
     }
-    candidates_ = engine_.lookup(composing_, preceding_committed_text_);
+    candidates_ = engine().lookup(composing_, preceding_committed_text_);
     // An English word that pinyin reads only in part (antigravity) is
     // offered first, whole.
     if (options.mixed_english && options.double_pinyin == DoublePinyinScheme::None && !candidates_.empty() &&
@@ -2114,7 +2164,7 @@ void TextService::refresh_candidates() {
     }
     // Later pages: the rest of the words and characters for the input, so a
     // rare homophone past the first nine can still be chosen.
-    auto more = engine_.more_candidates(composing_, candidates_);
+    auto more = engine().more_candidates(composing_, candidates_);
     candidates_.insert(candidates_.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
 }
 
@@ -2696,7 +2746,7 @@ void TextService::refresh_candidate_window_from_host() {
 std::wstring TextService::candidate_display_label() {
     if (mode_ == InputMode::Assisted) return composing_;
     return prediction_active_ ? L"联想 · Tab" :
-        composition_has_literal_letters() ? composing_ : engine_.display_input(composing_);
+        composition_has_literal_letters() ? composing_ : engine().display_input(composing_);
 }
 
 void TextService::schedule_anchor_follow(UINT delay_ms) {
@@ -2757,7 +2807,7 @@ void TextService::start_prediction(ITfContext* context) {
     if (!options.prediction_enabled || options.tab_translate) return;
     std::wstring before; ITfRange* caret = nullptr;
     if (composition_.read_preceding_text(context, client_id_, &before, &caret) != S_OK) return;
-    auto predictions = engine_.predict(before);
+    auto predictions = engine().predict(before);
     if (predictions.empty()) { if (caret) caret->Release(); return; }
     // Host-managed UI still needs a hidden top-level HWND to receive the
     // existing settings broadcast, so disabling predictions closes it now.
@@ -2838,7 +2888,7 @@ HRESULT TextService::commit_selected(ITfContext* context) {
         }
         return hr;
     }
-    engine_.learn(learned_pinyin, committed, selected_index_ == 0, preceding_committed_text_);
+    engine().learn(learned_pinyin, committed, selected_index_ == 0, preceding_committed_text_);
     extend_phrase_run(context, learned_pinyin, committed, preceding_committed_text_);
     remember_committed_text(context, committed);
     reset_transient_input_state(L"commit");
@@ -2910,7 +2960,7 @@ void TextService::forget_selected_candidate(ITfContext* context) {
         update_composition(context);
         return;
     }
-    const size_t forgotten = engine_.forget(text);
+    const size_t forgotten = engine().forget(text);
     log_status(L"learning", L"forgot " + std::to_wstring(forgotten) + L" choices");
     end_phrase_run();
     selected_index_ = 0;
@@ -2950,7 +3000,7 @@ void TextService::extend_phrase_run(ITfContext* context, const std::wstring& typ
     phrase_run_.text += committed;
     ++phrase_run_.pieces;
     phrase_run_.last_tick = now;
-    if (engine_.learn_phrase(phrase_run_.typed, phrase_run_.text, phrase_run_.preceding))
+    if (engine().learn_phrase(phrase_run_.typed, phrase_run_.text, phrase_run_.preceding))
         log_status(L"learning", L"phrase built from " + std::to_wstring(phrase_run_.pieces) + L" pieces");
 }
 
@@ -3259,7 +3309,7 @@ bool TextService::type_replacement(const std::wstring& source, const std::wstrin
 wchar_t TextService::tool_key_character(WPARAM wparam, bool shift) const {
     // Only after a leading v (and nothing but tool characters since) in full pinyin.
     if (mode_ != InputMode::Chinese || composing_.empty() || composing_[0] != L'v' ||
-        engine_.input_options().double_pinyin != DoublePinyinScheme::None)
+        engine().input_options().double_pinyin != DoublePinyinScheme::None)
         return 0;
     if (composing_.size() > 1 && !std::all_of(composing_.begin() + 1, composing_.end(), [](wchar_t ch) {
             return std::wstring(L"0123456789.+-*/()^%").find(ch) != std::wstring::npos;
@@ -3339,7 +3389,7 @@ ToolPanel& TextService::tool_panel() {
         // Pinyin typed in the panel searches by the words it spells.
         services.words = [this](const std::wstring& pinyin) {
             std::vector<std::wstring> words;
-            for (const auto& candidate : engine_.lookup(pinyin, L"")) {
+            for (const auto& candidate : engine().lookup(pinyin, L"")) {
                 if (candidate.text.empty() || candidate.text == pinyin) continue;
                 words.push_back(candidate.text);
                 if (words.size() >= 5) break;

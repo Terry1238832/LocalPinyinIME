@@ -20,6 +20,10 @@
         .boot { --paper: #0F131B; --ink: #E9ECF2; --ink-2: #A1AABB; --ink-3: #7C879B; --rule: rgba(148, 163, 184, .09); --bar: rgba(148, 163, 184, .10); --accent: #2A6FE0; --sheet: #171D28; }
       }
       .boot::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 40px; -webkit-app-region: drag; }
+      /* The window opens on the paper color; its outline fades in over it
+         (only this copy: App.tsx's takes over without fading again). */
+      .boot-enter > * { animation: boot-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+      @keyframes boot-in { from { opacity: 0; } }
       .boot-side { padding: 0 12px; border-right: 1px solid var(--rule); }
       .boot-brand { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; font: 600 14px/1 "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
       .boot-mark { position: relative; width: 24px; height: 24px; border-radius: 7px; background: var(--accent); }
@@ -53,6 +57,7 @@
       @keyframes boot-pick-number { 0%, 52% { color: var(--ink-3); } 60%, 88% { color: #fff; } 100% { color: var(--ink-3); } }
       @media (prefers-reduced-motion: reduce) {
         .boot *, .boot *::before, .boot *::after { animation: none !important; }
+        .boot-enter > * { animation: none; }
         .boot-cands span:first-child { background: var(--accent); color: #fff; }
         .boot-cands span:first-child b { color: #fff; }
       }
@@ -61,7 +66,7 @@
   </head>
   <body>
     <div id="root">
-      <div class="boot" role="status" aria-label="正在打开设置">
+      <div class="boot boot-enter" role="status" aria-label="正在打开设置">
         <div class="boot-side" aria-hidden="true">
           <div class="boot-brand"><span class="boot-mark"></span>本地拼音</div>
           <div class="boot-search"></div>

@@ -238,6 +238,14 @@ private:
     int hot_page_direction_ = 0;
     bool settings_hot_ = false;
     bool settings_pressed_ = false;
+    // A click on the gear started the settings app: the gear shows it is
+    // opening until the settings window comes to the front (the foreground
+    // window changes), this popup hides, or kSettingsOpeningLimitMs passes.
+    ULONGLONG settings_opening_since_ = 0;
+    HWND settings_opening_foreground_ = nullptr;
+    UINT_PTR settings_opening_timer_ = 0;
+    void begin_settings_opening();
+    void end_settings_opening() noexcept;
     int pressed_page_direction_ = 0;
     bool tracking_mouse_leave_ = false;
     CandidatePointerState candidate_pointer_;

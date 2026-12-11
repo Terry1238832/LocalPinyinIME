@@ -31,10 +31,18 @@ constexpr UINT_PTR kLayoutRetryTimerId = 1;
 constexpr UINT_PTR kMotionTimerId = 2;
 constexpr UINT_PTR kAnchorCheckTimerId = 3;
 constexpr UINT_PTR kNoticeTimerId = 4;
+constexpr UINT_PTR kSettingsOpeningTimerId = 5;
 constexpr UINT_PTR kFirstTaskTimerId = 100;
 // A frame every 15 ms while the focus moves (for as long as the style's
 // candidate_style_motion_ms) or new content animates in.
 constexpr UINT kMotionFrameMs = 15;
+// While settings opens: the gear turns once in this long, a frame every
+// kSettingsOpeningFrameMs (a check every kSettingsOpeningCheckMs without
+// animations), for at most kSettingsOpeningLimitMs.
+constexpr float kSettingsTurnMs = 1500.0f;
+constexpr UINT kSettingsOpeningFrameMs = 33;
+constexpr UINT kSettingsOpeningCheckMs = 100;
+constexpr ULONGLONG kSettingsOpeningLimitMs = 8000;
 constexpr UINT kDwmAttributeCloaked = 14;
 constexpr DWORD kDwmCloakedShell = 0x00000002;
 
@@ -94,12 +102,6 @@ bool client_animations_enabled() noexcept {
 
 bool rect_empty(const RECT& rect) noexcept {
     return rect.right <= rect.left || rect.bottom <= rect.top;
-}
-
-// The settings app sits beside the input method DLL. It is single-instance,
-// so a second launch only brings the open window forward.
-void open_settings_app() {
-    launch_settings_app();
 }
 
 }  // namespace
@@ -481,6 +483,7 @@ HWND CandidateWindow::async_target() {
 void CandidateWindow::hide(const wchar_t*) {
     cancel_pointer_interaction();
     stop_motion();
+    end_settings_opening();
     cancel_anchor_check();
     notice_mode_ = false;
     if (hwnd_) KillTimer(hwnd_, kNoticeTimerId);
@@ -701,6 +704,18 @@ LRESULT CandidateWindow::handle_message(HWND hwnd, UINT message, WPARAM wparam, 
                 if (callback) callback();
                 return 0;
             }
+            if (wparam == kSettingsOpeningTimerId) {
+                // The settings window took the front (or the user moved on).
+                const HWND foreground = GetForegroundWindow();
+                if ((foreground && foreground != settings_opening_foreground_) ||
+                    GetTickCount64() - settings_opening_since_ >= kSettingsOpeningLimitMs) {
+                    end_settings_opening();
+                    redraw();
+                } else if (client_animations_enabled()) {
+                    redraw();
+                }
+                return 0;
+            }
             if (wparam == kNoticeTimerId) {
                 KillTimer(hwnd_, kNoticeTimerId);
                 if (notice_mode_) hide(L"notice_done");
@@ -753,6 +768,8 @@ LRESULT CandidateWindow::handle_message(HWND hwnd, UINT message, WPARAM wparam, 
             }
             if (settings_button_at_point(point)) {
                 candidate_pointer_.cancel();
+                // Already starting: one launch is enough.
+                if (settings_opening_since_) return 0;
                 settings_pressed_ = true;
                 SetCapture(hwnd_);
                 redraw();
@@ -777,6 +794,8 @@ LRESULT CandidateWindow::handle_message(HWND hwnd, UINT message, WPARAM wparam, 
             pressed_page_direction_ = 0;
             const bool open_settings = settings_pressed_ && settings_button_at_point(point);
             settings_pressed_ = false;
+            // The gear shows the settings app starting from this frame on.
+            if (open_settings) begin_settings_opening();
             const auto display_index = candidate_pointer_.release(
                 selection_callback_ ? candidate_index_at_point(layout_, point) : std::nullopt);
             const auto model_index = display_index ? candidate_model_index(layout_, *display_index, candidate_texts_)
@@ -791,7 +810,13 @@ LRESULT CandidateWindow::handle_message(HWND hwnd, UINT message, WPARAM wparam, 
                 return 0;
             }
             if (open_settings) {
-                open_settings_app();
+                // The settings app sits beside the input method DLL. It is
+                // single-instance, so a second launch only brings the open
+                // window forward.
+                if (!launch_settings_app()) {
+                    end_settings_opening();
+                    redraw();
+                }
                 return 0;
             }
             if (model_index && selection_callback_) {
@@ -809,6 +834,11 @@ LRESULT CandidateWindow::handle_message(HWND hwnd, UINT message, WPARAM wparam, 
             redraw();
             return 0;
         case WM_SETCURSOR:
+            // Windows' own "starting in the background" pointer.
+            if (settings_hot_ && settings_opening_since_) {
+                SetCursor(LoadCursorW(nullptr, IDC_APPSTARTING));
+                return TRUE;
+            }
             if (hot_page_direction_ || settings_hot_ || (selection_callback_ && candidate_pointer_.hovered())) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
@@ -931,6 +961,23 @@ void CandidateWindow::update_pointer_hot(POINT point) {
     redraw();
 }
 
+void CandidateWindow::begin_settings_opening() {
+    if (!hwnd_) return;
+    settings_opening_since_ = (std::max)(GetTickCount64(), 1ULL);
+    settings_opening_foreground_ = GetForegroundWindow();
+    settings_opening_timer_ = SetTimer(hwnd_, kSettingsOpeningTimerId,
+                                       client_animations_enabled() ? kSettingsOpeningFrameMs : kSettingsOpeningCheckMs, nullptr);
+    // Nothing would end it.
+    if (!settings_opening_timer_) end_settings_opening();
+}
+
+void CandidateWindow::end_settings_opening() noexcept {
+    if (settings_opening_timer_ && hwnd_) KillTimer(hwnd_, kSettingsOpeningTimerId);
+    settings_opening_timer_ = 0;
+    settings_opening_since_ = 0;
+    settings_opening_foreground_ = nullptr;
+}
+
 bool CandidateWindow::settings_button_at_point(POINT point) const noexcept {
     return layout_.visible && layout_.action_button_visible && PtInRect(&layout_.action_button_rect, point);
 }
@@ -997,6 +1044,11 @@ void CandidateWindow::paint_content() {
     state.pressed_page_direction = pressed_page_direction_;
     state.settings_hot = settings_hot_;
     state.settings_pressed = settings_pressed_;
+    state.settings_opening = settings_opening_since_ != 0;
+    if (state.settings_opening && !palette_.high_contrast && client_animations_enabled()) {
+        const float turns = static_cast<float>(GetTickCount64() - settings_opening_since_) / kSettingsTurnMs;
+        state.settings_turn = (turns - std::floor(turns)) * 2.0f * 3.14159265f;
+    }
     const RECT& label = layout_.composition_rect;
     const int caret_space = (std::max)(4, scale_dip(4, layout_.dpi));
     state.query = fitted_composition_text(label.right - label.left - caret_space);

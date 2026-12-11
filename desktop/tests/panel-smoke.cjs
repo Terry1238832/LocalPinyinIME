@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { prepareTestData } = require('./test-data.cjs');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
@@ -17,14 +18,14 @@ const cli = Object.fromEntries(process.argv.slice(2).reduce((items, value, index
 const desktop = path.resolve(cli.app || path.join(__dirname, '..'));
 const source = path.resolve(__dirname, '../..');
 const output = path.resolve(cli.output || path.join(source, '.build/panel-ui'));
-const data = path.resolve(cli.data || path.join(output, `isolated-data-${Date.now()}`));
+// The same folder every run (tests/test-data.cjs), emptied first.
+const data = path.resolve(cli.data || path.join(output, 'isolated-data'));
 const bridge = path.resolve(cli.bridge || path.join(source, '.build/bin/LocalPinyinSettingsBridge.exe'));
 const executable = path.resolve(cli.executable || path.join(desktop, 'node_modules/electron/dist/electron.exe'));
 const { _electron } = require(process.env.LOCALPINYINIME_PLAYWRIGHT_MODULE || 'playwright');
 
 fs.mkdirSync(output, { recursive: true });
-assert(!fs.existsSync(data) || fs.readdirSync(data).length === 0, 'Choose a fresh --data directory; this suite never replaces existing data.');
-fs.mkdirSync(data, { recursive: true });
+prepareTestData(data);
 assert(fs.existsSync(bridge), `Missing native bridge: ${bridge}`);
 
 const environment = { ...process.env, LOCALPINYINIME_LOCALAPPDATA: data, LOCALPINYINIME_NO_AUTOSTART: '1' };

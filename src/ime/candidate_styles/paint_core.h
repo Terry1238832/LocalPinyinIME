@@ -24,6 +24,11 @@ struct CandidatePaintState {
     int pressed_page_direction = 0;
     bool settings_hot = false;
     bool settings_pressed = false;
+    // The settings app is starting after a click on the gear: the gear stays
+    // pressed, in the style's focus color, and turns (`settings_turn`
+    // radians so far; it stays put when animations are off).
+    bool settings_opening = false;
+    float settings_turn = 0.0f;
     // The pinyin fitted to composition_rect, or "联想" for suggestions.
     std::wstring query;
     // Suggestions follow a commit: nothing is being typed, so no caret.
