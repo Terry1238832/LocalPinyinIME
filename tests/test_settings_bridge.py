@@ -96,7 +96,7 @@ class SettingsBridgeContract(unittest.TestCase):
             "inputMode": {"shiftToggleEnabled": False},
         }), encoding="utf-8")
         for theme, size, shift in (("dark", "7", "true"), ("system", "1", "false"), ("light", "4", "true")):
-            expected = {"theme": theme, "textSize": int(size), "candidateStyle": "flow",
+            expected = {"theme": theme, "textSize": int(size), "candidateStyle": "flow", "styleShuffle": "off", "styleShufflePool": [],
                         "shiftToggleEnabled": shift == "true", "predictionEnabled": False, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7}
             self.assertEqual(self.call("save-settings", theme, size, shift), {"settings": expected})
             self.assertEqual(self.call("state")["settings"], expected)
@@ -112,11 +112,11 @@ class SettingsBridgeContract(unittest.TestCase):
             "candidateWindow": {"theme": "dark", "textSize": "level6", "showKeyHints": False},
             "inputMode": {"shiftToggleEnabled": False, "nextWordPrediction": True},
         }), encoding="utf-8")
-        self.assertEqual(self.call("state")["settings"], {"theme": "dark", "textSize": 6, "candidateStyle": "flow",
+        self.assertEqual(self.call("state")["settings"], {"theme": "dark", "textSize": 6, "candidateStyle": "flow", "styleShuffle": "off", "styleShufflePool": [],
                                                           "shiftToggleEnabled": False, "predictionEnabled": True, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
         for style in ("rail", "type", "glass", "flow"):
             saved = self.call("save-settings", "dark", "6", "false", "true", style)["settings"]
-            self.assertEqual(saved, {"theme": "dark", "textSize": 6, "candidateStyle": style,
+            self.assertEqual(saved, {"theme": "dark", "textSize": 6, "candidateStyle": style, "styleShuffle": "off", "styleShufflePool": [],
                                      "shiftToggleEnabled": False, "predictionEnabled": True, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
             self.assertEqual(self.call("state")["settings"], saved)
             stored = json.loads(settings.read_text(encoding="utf-8"))["candidateWindow"]
@@ -133,6 +133,32 @@ class SettingsBridgeContract(unittest.TestCase):
         settings.write_text(json.dumps(stored), encoding="utf-8")
         self.assertEqual(self.call("state")["settings"]["candidateStyle"], "flow")
         self.assertEqual(self.call("state")["settings"]["textSize"], 3)
+
+    def test_style_shuffle_is_saved_validated_and_kept_when_off(self) -> None:
+        self.data.mkdir()
+        settings = self.data / "settings.json"
+        state = self.call("state")["settings"]
+        self.assertEqual((state["styleShuffle"], state["styleShufflePool"]), ("off", []))
+        saved = self.call("save-settings", "dark", "4", "true", "true", "glass", "styleShuffle=5m",
+                          "styleShufflePool=rail,ring,hack")["settings"]
+        self.assertEqual((saved["styleShuffle"], saved["styleShufflePool"], saved["candidateStyle"]),
+                         ("5m", ["rail", "ring", "hack"], "glass"))
+        stored = json.loads(settings.read_text(encoding="utf-8"))["candidateWindow"]
+        self.assertEqual((stored["shuffle"], stored["shufflePool"]), ("5m", "rail,ring,hack"))
+        # Unknown frequencies, unknown styles and repeats are rejected.
+        for bad in ("styleShuffle=2m", "styleShufflePool=rail,aurora", "styleShufflePool=rail,rail"):
+            self.call("save-settings", "dark", "4", "true", "true", "glass", bad, success=False)
+        self.assertEqual(self.call("state")["settings"]["styleShufflePool"], ["rail", "ring", "hack"])
+        # Turning it off keeps the pool for next time; other saves leave both alone.
+        saved = self.call("save-settings", "dark", "4", "true", "true", "glass", "styleShuffle=off")["settings"]
+        self.assertEqual((saved["styleShuffle"], saved["styleShufflePool"]), ("off", ["rail", "ring", "hack"]))
+        self.call("save-settings", "dark", "4", "true", "true", "glass", "styleShuffle=each")
+        self.assertEqual(self.call("save-settings", "light", "2", "true")["settings"]["styleShuffle"], "each")
+        # A pool written by hand is read back cleaned: known ids, each once, in order.
+        stored = json.loads(settings.read_text(encoding="utf-8"))
+        stored["candidateWindow"]["shufflePool"] = "hack,aurora,rail,hack"
+        settings.write_text(json.dumps(stored), encoding="utf-8")
+        self.assertEqual(self.call("state")["settings"]["styleShufflePool"], ["rail", "hack"])
 
     def test_input_options_are_saved_validated_and_used_by_lookup(self) -> None:
         self.data.mkdir()
@@ -386,7 +412,7 @@ class SettingsBridgeContract(unittest.TestCase):
         self.assertFalse(learning.exists())
         self.assertEqual(self.call("state")["learning"], {"count": 0, "capacity": 2048})
         self.assertEqual(self.call("user-list"), personal)
-        self.assertEqual(self.call("state")["settings"], {"theme": "dark", "textSize": 5, "candidateStyle": "flow",
+        self.assertEqual(self.call("state")["settings"], {"theme": "dark", "textSize": 5, "candidateStyle": "flow", "styleShuffle": "off", "styleShufflePool": [],
                                                           "shiftToggleEnabled": True, "predictionEnabled": False, "typoCorrection": True, "mixedEnglish": True, "fuzzyPinyin": [], "doublePinyin": "none", "usageDomains": [], "digitPeriod": True, "digitPunctuation": True, "letterPunctuation": False, "codePunctuation": True, "tabTranslate": False, "panelDoubleTab": True, "capsDoubleToggle": True, "panelResident": False, "emojiCandidates": True, "englishAutocorrect": True, "englishSentence": True, "englishIme": True, "imeSwitchKey": "alt+capslock", "clipboardHistory": "ask", "clipboardRetentionDays": 7})
         self.assertEqual(self.call("clear-learning"), {"cleared": True})
 

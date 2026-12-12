@@ -203,6 +203,8 @@ CandidateWindowOptions SettingsStore::load_candidate_options() const {
     // Settings saved before 0.12 have no style: those users get the default,
     // and an unknown value (from a newer version) falls back to it as well.
     options.style = parse_candidate_style(setting_value(text, L"style"));
+    options.shuffle = parse_candidate_shuffle(setting_value(text, L"shuffle"));
+    options.shuffle_pool = parse_candidate_style_list(setting_value(text, L"shufflePool"));
     if (!theme.empty()) {
         options.theme_mode = parse_candidate_theme_mode(theme);
     }
@@ -331,7 +333,9 @@ bool SettingsStore::save_options(const CandidateWindowOptions& candidate_options
     text += candidate_options.show_key_hints ? L"true" : L"false";
     text += L",\n";
     text += L"    \"textSize\": \"" + candidate_text_size_to_string(candidate_options.text_size) + L"\",\n";
-    text += L"    \"style\": \"" + candidate_style_to_string(candidate_options.style) + L"\"\n";
+    text += L"    \"style\": \"" + candidate_style_to_string(candidate_options.style) + L"\",\n";
+    text += L"    \"shuffle\": \"" + candidate_shuffle_to_string(candidate_options.shuffle) + L"\",\n";
+    text += L"    \"shufflePool\": \"" + candidate_style_list_to_string(candidate_options.shuffle_pool) + L"\"\n";
     text += L"  },\n";
     text += L"  \"inputMode\": {\n";
     text += L"    \"shiftToggleEnabled\": ";

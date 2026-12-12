@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
 import './candidate-styles.css';
+import './game-styles.css';
 import './settings.css';
 
 // For the startup timings (electron/main.ts, LOCALPINYINIME_STARTUP_TRACE).

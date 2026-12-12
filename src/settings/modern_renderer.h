@@ -14,8 +14,9 @@
 
 namespace localpinyin {
 
-// Windows supplies both rendering libraries. No browser, bundled fonts, or
-// graphics runtime is distributed with the input method.
+// Windows supplies both rendering libraries. No browser or graphics runtime
+// is distributed with the input method; the game styles' Latin faces ship in
+// <release>\fonts (OFL) and are loaded for this process only.
 class ModernRenderer {
 public:
     // With `premultiplied_alpha`, the DC must select a 32-bit DIB; drawing keeps
@@ -46,10 +47,28 @@ public:
     void push_layer_outside(const std::vector<D2D1_POINT_2F>& hole, const RECT& area);
     void pop_layer();
     void line(float x1, float y1, float x2, float y2, COLORREF color, float stroke = 1.5f);
-    // `family` defaults to Microsoft YaHei UI.
+    // A path of straight segments with square ends and mitred joins (closed
+    // back to its start with `closed`).
+    void polyline(const std::vector<D2D1_POINT_2F>& points, COLORREF color, float stroke, bool closed = false,
+                  float opacity = 1.0f);
+    void ellipse_outline(float x, float y, float rx, float ry, COLORREF color, float stroke, float opacity = 1.0f);
+    // A filled polygon shading from `from` at `start` to `to` at `end`.
+    void polygon_linear(const std::vector<D2D1_POINT_2F>& points, COLORREF from, COLORREF to,
+                        D2D1_POINT_2F start, D2D1_POINT_2F end, float opacity = 1.0f);
+    // Until the matching pop_transform, drawing turns `degrees` (clockwise)
+    // about (cx, cy), is scaled by `scale` from there and slanted
+    // `skew_degrees` along x. Transforms nest.
+    void push_transform(float degrees, float cx, float cy, float scale = 1.0f, float skew_degrees = 0.0f);
+    // The same with separate x and y scales, then moved by (dx, dy).
+    void push_transform(float degrees, float cx, float cy, float scale_x, float scale_y, float skew_degrees, float dx,
+                        float dy);
+    void pop_transform();
+    // `family` defaults to Microsoft YaHei UI. A bundled family may add its
+    // width in percent and slant, and any family a letter spacing in
+    // hundredths of an em: "Archivo;wdth=125", "Exo 2;italic", "Anton;track=6".
     void text(std::wstring_view text, const RECT& bounds, COLORREF color, float size,
               int weight = 400, UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-              std::wstring_view family = {});
+              std::wstring_view family = {}, float opacity = 1.0f);
     [[nodiscard]] int measure_text(std::wstring_view text, float size, int weight = 400,
                                    std::wstring_view family = {});
     // Distance from the top of a single text line to its baseline, so text in
@@ -82,6 +101,8 @@ private:
     Target alpha_;
     Target* active_ = nullptr;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> stroke_style_;
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> square_stroke_style_;
+    std::vector<D2D1_MATRIX_3X2_F> transforms_;
     std::map<std::tuple<int, int, std::wstring>, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
     std::map<std::tuple<int, int, std::wstring>, float> baselines_;
     // Measured widths: the candidate window measures every listed candidate

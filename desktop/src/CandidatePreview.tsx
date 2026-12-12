@@ -34,10 +34,11 @@ function dropTiming(from: Drop | null, to: Omit<Drop, 'timing'>) {
 
 // Classic styles refine the familiar candidate bar; creative ones borrow a
 // whole object (a letter, a line map, a terminal, a sign) for the window.
-export type StyleCategory = 'classic' | 'creative';
+export type StyleCategory = 'classic' | 'creative' | 'game';
 export const styleCategories: { value: StyleCategory; name: string; description: string }[] = [
   { value: 'classic', name: '经典', description: '熟悉的横向候选条，各有一种表达当前候选的方式。' },
   { value: 'creative', name: '创意', description: '把候选框做成一件别的东西：信笺、线路图、终端、霓虹招牌。输入规则不变。' },
+  { value: 'game', name: '游戏', description: '借游戏界面的风格画候选框：广播屏、物品栏、牌桌、战术背包……只借风格，不用任何游戏的名字和标志。输入规则不变。' },
 ];
 
 export const candidateStyles: { value: CandidateStyle; category: StyleCategory; name: string; english: string; description: string }[] = [
@@ -53,7 +54,52 @@ export const candidateStyles: { value: CandidateStyle; category: StyleCategory; 
   { value: 'metro', category: 'creative', name: '地铁', english: 'Metro', description: '一张地铁线路图：拼音是线路牌，候选是沿线的车站。列车停在当前候选，开过的一段变灰；还有下一页时线路继续延伸，最后一页到终点站。' },
   { value: 'term', category: 'creative', name: '终端', english: 'Terminal', description: '一个命令行：提示符加拼音和块状光标，候选是编号菜单，当前候选反白。深色是绿色荧光屏和扫描线，浅色是带齿孔的绿条打印纸。' },
   { value: 'neon', category: 'creative', name: '霓虹', english: 'Neon', description: '砖墙上的霓虹招牌：只有当前候选亮着，光晕洒在墙上；换词时它慢慢亮起来，不闪烁。指针下的候选亮一半。' },
+  { value: 'channel', category: 'game', name: '频道接管', english: 'Channel Takeover', description: '黑底广播屏：蓝色顶栏滚着拼音，候选一行一个、带编码；左边一圈 16 格的环随输入点亮，连线指向当前候选。' },
+  { value: 'craft', category: 'game', name: '字块合成', english: 'Wordcraft', description: '灰色像素物品栏：拼音字母落进左边的 3×3 合成格，箭头指向成品；候选是一格格物品槽，常用的词叠出数量。' },
+  { value: 'tape', category: 'game', name: '霓虹录像带', english: 'Neon Tape', description: '录像带封套：荧光黄的拼音标签，黑框候选像一排按键；底部是转动的磁带轮、时间码和 REC 灯。' },
+  { value: 'prime', category: 'game', name: '黄金时段', english: 'Prime Time', description: '直播综艺条：红色斜签上是拼音，候选是白色胶囊，当前候选反黑；底部记本局奖金和金库进度。' },
+  { value: 'ransom', category: 'game', name: '剪报宣言', english: 'Ransom Cut', description: '红黑撞色的剪报：拼音和候选像从报纸上剪下的字条，歪歪地贴上去；当前候选是一张白纸条。' },
+  { value: 'turf', category: 'game', name: '泼墨涂地', english: 'Ink Turf', description: '紫色底上泼一道荧光墨：当前候选被墨团包住，往下滴；底部是留下和擦掉的地盘条，攒满放大招。' },
+  { value: 'cards', category: 'game', name: '千面牌局', english: 'Wild Hand', description: '绿色牌桌：候选是一张张手牌，当前那张抬起来；底部是筹码 × 倍率的计分。' },
+  { value: 'field', category: 'game', name: '基建终端', english: 'Field Terminal', description: '工业终端：拼音是黄色标签，候选是带编号的模块；下面的传送带载着最近敲的字母。' },
+  { value: 'loot', category: 'game', name: '战术背包', english: 'Loot Grid', description: '背包格子界面：每个候选标出它占几格，当前候选被橙色锁定框框住；底部是背包容量。' },
+  { value: 'crosshair', category: 'game', name: '准星回合', english: 'Crosshair', description: '十字准星套住当前候选，打字越快准星散得越开；底部的爆头率是本条选首选的比例。' },
+  { value: 'festival', category: 'game', name: '嘉年华连击', english: 'Festival Chain', description: '赛车节的连击条：候选是斜切的牌，当前候选一道粉橙渐变；连着选词叠倍率。' },
+  { value: 'ring', category: 'game', name: '通讯轮盘', english: 'Commo Ring', description: '圆形通讯轮盘：五个候选绕圆排开，青色扇区转向当前候选，圆心是拼音；旁边的卡片记着键速。' },
+  { value: 'hit', category: 'game', name: '命中确认', english: 'Hit Confirm', description: '黑色战绩板：候选一行一个，当前行反白；连续选首选攒连杀，3、5、7 连有奖励，军衔慢慢升。' },
+  { value: 'hack', category: 'game', name: '骇入模式', english: 'Null Access', description: '黑客终端：候选像正在扫描的代码，当前候选是品红框里撕开的故障字；底部是上传进度和节点数。' },
 ];
+
+// Game styles (src/ime/candidate_styles/game_*.cpp): five candidates a page,
+// shown at rest; their readouts start from zero, as the window does on the
+// first key of a message.
+const gameStyles = new Set<CandidateStyle>(['channel', 'craft', 'tape', 'prime', 'ransom', 'turf', 'cards', 'field', 'loot', 'crosshair', 'festival', 'ring', 'hit', 'hack']);
+export const isGameStyle = (style: CandidateStyle) => gameStyles.has(style);
+const gamePerPage = 5;
+// The words at the top beside the pinyin (a word before the page, such as
+// ROUND, is drawn by game-styles.css), and the readouts along the foot.
+const gameHead: Partial<Record<CandidateStyle, string[]>> = {
+  channel: ['解析中', 'PARSING'], craft: ['合成 3×3'], tape: ['TAPE-03 · SP'], prime: ['LIVE'],
+  field: ['MODULE · IME-08'], loot: ['选中占格 · 放得下'], crosshair: ['数字键 = 武器槽'],
+};
+type FootPart = string | [string, string] | null;
+const gameFoot: Partial<Record<CandidateStyle, FootPart[]>> = {
+  channel: [['KPM', '000'], ['本条', '0字'], ['撤回', '0'], ['第', '001条']],
+  craft: ['0', null, '0 / 12', ['本条', '0 字']],
+  tape: ['◎', null, '◎', 'TC 00:00:00', 'REC'],
+  prime: [['本局', '$0'], ['金库', ''], null, '0%', '本候选由「你的品牌」冠名'],
+  ransom: [['宣言', 'No.001'], '已拼贴', null, '0 字'],
+  turf: ['本条', null, '留 0 · 擦 0', ['大招', '0/30']],
+  cards: ['10', '×', '1', '= 10', '$ 0'],
+  field: ['产线', null, ['库存', '0'], ['出货', '#1']],
+  loot: ['背包', null, '0/28 格', 'Enter = 撤离'],
+  crosshair: [['爆头率', '0%'], null, ['散布', '稳'], '0 键/分'],
+  festival: ['待命', '×1', '0', null],
+  ring: ['风速', '0', '键/分 · 近 10 秒', ['已标记', '0'], ['扇区', 'B']],
+  hit: [['连杀', '0'], '3', '5', '7', ['军衔', '1'], null],
+  hack: ['UPLOAD', null, '0%', ['节点', '0'], ['痕迹', '0']],
+};
+const codePoint = (word: string) => 'U+' + (word.codePointAt(0) ?? 0).toString(16).toUpperCase();
 
 // What the preview shows: a fixed input, as the IME would list it.
 export const previewSample = {
@@ -196,6 +242,10 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
         else next = paginate(widths.length, Infinity, 0, () => 0, false, expandedRows);
       } else if (style === 'column') {
         next = paginate(widths.length, Infinity, 0, () => 0, false, columnRows);
+      } else if (style === 'channel' || style === 'hit' || style === 'ring') {
+        next = paginate(widths.length, Infinity, 0, () => 0, false, gamePerPage);
+      } else if (gameStyles.has(style)) {
+        next = paginate(widths.length, available, gap, (index, first) => first ? focusWidths[index] : widths[index], false, gamePerPage);
       } else {
         // Each page starts with the current choice, set in its own size.
         next = paginate(widths.length, available, gap, (index, first) => first ? focusWidths[index] : widths[index]);
@@ -217,7 +267,8 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
   const visible = pages[currentPage];
   const shown = words.slice(visible.start, visible.end);
   const paging = pages.length > 1;
-  const arrangement = style === 'column' ? 'column'
+  const game = gameStyles.has(style);
+  const arrangement = style === 'column' || style === 'channel' || style === 'hit' ? 'column' : style === 'ring' ? 'ring'
     : style !== 'flow' || form === 'compact' ? 'row' : form === 'balanced' ? 'focus-row' : 'column';
   // Column List keeps the fullest page's height while paging.
   const rows = Math.max(1, ...pages.map(item => item.end - item.start));
@@ -320,6 +371,7 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
             className={`flap-tile${piece.run ? ' run' : ''}${piece.spaced ? ' spaced' : ''}`}
             style={measure ? undefined : { animationDelay: `${((tileStarts[slot] ?? 0) + index) * 16}ms` }}>{piece.text}</span>)
         : word}</span>
+      {(style === 'channel' || style === 'hack') && <span className="game-code" aria-hidden="true">{codePoint(word)}</span>}
       {extra}
     </span>;
   const hint = <span className="focus-hint" aria-hidden="true">空格</span>;
@@ -339,19 +391,21 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
     <span className="candidate-page-slot">
       {/* Up to three pages read as dots (the current one a short accent bar),
           like the native window; the "n/m" text stays for assistive tech. */}
-      {pages.length <= 3 && <span className="page-dots" aria-hidden="true">{pages.map((_, index) => <i key={index} className={index === currentPage ? 'on' : undefined} />)}</span>}
-      <span className={`candidate-page-status${pages.length <= 3 ? ' visually-hidden' : ''}`} aria-label={`${label}页码`}>{`${currentPage + 1}/${pages.length}`}</span>
+      {pages.length <= 3 && !game && <span className="page-dots" aria-hidden="true">{pages.map((_, index) => <i key={index} className={index === currentPage ? 'on' : undefined} />)}</span>}
+      <span className={`candidate-page-status${pages.length <= 3 && !game ? ' visually-hidden' : ''}`} aria-label={`${label}页码`}>{`${currentPage + 1}/${pages.length}`}</span>
     </span>
     <button type="button" aria-label={`${label}下一页`} disabled={currentPage + 1 === pages.length} onClick={() => move(1)}><Icon name="chevron" size={13} /></button>
   </div>;
 
-  return <div className="ime-preview" ref={popup} data-cand-style={style} data-arrangement={arrangement} data-form={style === 'flow' ? form : undefined}>
+  return <div className="ime-preview" ref={popup} data-cand-style={style} data-game={game ? '' : undefined} data-arrangement={arrangement} data-form={style === 'flow' ? form : undefined}>
     <div className="paged-candidates candidate-preview" aria-label={label} aria-live="polite" style={{ fontSize: `${fontSize}px` }}>
       <div className="palette-query">
         {style === 'flow' && <span className="palette-mark" aria-hidden="true" />}
         {style === 'type' && <span className="type-mark" aria-hidden="true" />}
         <PinyinRow text={pinyin} />
         {style === 'capsule' && <span className="capsule-divider" aria-hidden="true" />}
+        {gameHead[style]?.map(text => <span key={text} className="game-head" aria-hidden="true">{text}</span>)}
+        {style === 'ring' && <strong className="ring-word" aria-hidden="true">{shown[hovered ?? 0] ?? ''}</strong>}
         <div className="candidate-page-controls" hidden={!words.length}>
           {pager}
           <span className="candidate-gear" aria-hidden="true"><Icon name="gear" size={15} /></span>
@@ -359,7 +413,8 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
       </div>
       {/* data-more: Metro's line runs on toward the next page. */}
       <div className="paged-candidate-row" ref={row} tabIndex={words.length ? 0 : undefined} role="group" aria-label={`${label}，左右箭头翻页`} onKeyDown={handleKeys}
-        data-more={currentPage + 1 < pages.length ? '' : undefined}>
+        data-more={currentPage + 1 < pages.length ? '' : undefined}
+        style={style === 'ring' ? { '--ring-slot': hovered ?? 0 } as CSSProperties : undefined}>
         <div className="paged-candidate-items" key={`${listKey}:${currentPage}:${style}:${form}`}
           style={style === 'column' ? { '--rows': rows } as CSSProperties : undefined}>{body}</div>
         {style === 'rail' && words.length > 0 && <span className="rail-line" aria-hidden="true" />}
@@ -375,11 +430,21 @@ export function CandidatePreview({ candidateStyle: style, words, pinyin, fontSiz
           key={style === 'marker' ? `${listKey}:${currentPage}` : undefined}
           style={{ left: marker.left, width: marker.width, top: marker.top, height: marker.height }} />}
       </div>
+      {game && <GameFoot style={style} />}
+      {style === 'channel' && <div className="channel-side" aria-hidden="true" style={{ '--lit': Math.min(16, Array.from(pinyin.replace(/'/g, '')).length) } as CSSProperties}><span>源 · 拼音</span><i className="channel-dial">{Array.from(pinyin.replace(/'/g, '')).length}</i><span>→ 载体 {shown.length}</span></div>}
       {style === 'rail' && paging && <div className="rail-track" aria-hidden="true"><i style={{ left: `${(currentPage * 100) / pages.length}%`, width: `${100 / pages.length}%` }} /></div>}
       <div className="candidate-measurements" ref={measurements} aria-hidden="true">{words.map((word, index) => candidate(word, index % 9, false, undefined, true))}</div>
       <div className="focus-measurements" ref={focusMeasurements} aria-hidden="true">{words.map((word, index) => candidate(word, 0, true, undefined, true))}</div>
     </div>
   </div>;
+}
+
+// The foot of a game style: labels, values and its meter, at rest.
+function GameFoot({ style }: { style: CandidateStyle }) {
+  return <div className="game-foot" aria-hidden="true">{(gameFoot[style] ?? []).map((part, index) =>
+    part === null ? <i key={index} className="game-meter"><i /></i>
+      : typeof part === 'string' ? <span key={index}>{part}</span>
+      : <span key={index}><small>{part[0]}</small>{part[1]}</span>)}</div>;
 }
 
 // A miniature of a style for its card and the theme swatches: the same
@@ -388,13 +453,13 @@ export function StyleThumbnail({ candidateStyle: style, tone }: { candidateStyle
   const words = ['你好', '拟好', '你'];
   const query = <span className="thumb-query">{style === 'flow' && <b className="thumb-mark" />}{style === 'type' && <b className="thumb-seal" />}ni'hao<i /></span>;
   // Adaptive Flow's drop is drawn mid-flow: a droplet still drawing away from it.
-  const body = <span className={style === 'column' ? 'thumb-list' : 'thumb-row'}>{words.map((word, index) =>
+  const body = <span className={style === 'column' || style === 'channel' || style === 'hit' ? 'thumb-list' : 'thumb-row'}>{words.map((word, index) =>
     <span key={word} className={`thumb-word${index === 0 ? ' on' : ''}`}><small>{index + 1}</small>
       {style === 'flap' ? Array.from(word).map((character, tile) => <b key={tile} className="thumb-tile">{character}</b>)
         : style === 'marker' && index === 0 ? <i className="thumb-ink">{word}</i> : word}</span>)}
     {style === 'rail' && <span className="thumb-rail"><i /></span>}
   </span>;
-  return <span className="style-thumb" data-cand-style={style} data-cand-tone={tone} aria-hidden="true">
-    <span className="thumb-panel">{query}{style === 'capsule' && <span className="thumb-divider" />}{body}</span>
+  return <span className="style-thumb" data-cand-style={style} data-cand-tone={tone} data-game={gameStyles.has(style) ? '' : undefined} aria-hidden="true">
+    <span className="thumb-panel">{query}{style === 'capsule' && <span className="thumb-divider" />}{body}{gameStyles.has(style) && <span className="thumb-foot"><i /></span>}</span>
   </span>;
 }

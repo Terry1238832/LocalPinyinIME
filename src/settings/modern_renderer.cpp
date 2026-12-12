@@ -1,13 +1,92 @@
 #include "modern_renderer.h"
 
+#include "../common/win32_utils.h"
+
+#include <dwrite_3.h>
 #include <wincodec.h>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <mutex>
 
 namespace localpinyin {
 namespace {
 thread_local ModernRenderer* current_renderer = nullptr;
+
+void bundled_fonts_anchor() {}
+
+// The fonts shipped in <release>\fonts (the game styles' Latin faces, all
+// under the SIL Open Font License), as one collection for the whole process.
+// Families are typographic, so a variable font gives any weight and width.
+// Null before Windows 10 1803 or when the folder is missing; text then uses
+// the system's fonts.
+IDWriteFontCollection2* bundled_font_collection() {
+    static std::once_flag once;
+    static Microsoft::WRL::ComPtr<IDWriteFontCollection2> collection;
+    std::call_once(once, [] {
+        Microsoft::WRL::ComPtr<IDWriteFactory6> factory;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory6),
+                                       reinterpret_cast<IUnknown**>(factory.GetAddressOf()))))
+            return;
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCWSTR>(&bundled_fonts_anchor), &module))
+            return;
+        const std::wstring folder = install_file_path(module, L"fonts");
+        if (folder.empty()) return;
+        Microsoft::WRL::ComPtr<IDWriteFontSetBuilder1> builder;
+        if (FAILED(factory->CreateFontSetBuilder(&builder))) return;
+        std::error_code error;
+        size_t added = 0;
+        for (std::filesystem::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+            if (!it->is_regular_file(error)) continue;
+            auto extension = it->path().extension().wstring();
+            std::transform(extension.begin(), extension.end(), extension.begin(), ::towlower);
+            if (extension != L".ttf" && extension != L".otf") continue;
+            Microsoft::WRL::ComPtr<IDWriteFontFile> file;
+            if (SUCCEEDED(factory->CreateFontFileReference(it->path().c_str(), nullptr, &file)) &&
+                SUCCEEDED(builder->AddFontFile(file.Get())))
+                ++added;
+        }
+        Microsoft::WRL::ComPtr<IDWriteFontSet> set;
+        if (!added || FAILED(builder->CreateFontSet(&set))) return;
+        factory->CreateFontCollectionFromFontSet(set.Get(), DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &collection);
+    });
+    return collection.Get();
+}
+
+// "Family", or "Family;wdth=125;italic;track=6": a bundled family's width
+// (percent) and slant, and the letter spacing (hundredths of an em) for any
+// family, ride after its name.
+struct FontRequest {
+    std::wstring family;
+    float width = 100.0f;
+    bool italic = false;
+    float tracking = 0.0f;
+};
+FontRequest parse_font_request(std::wstring_view value) {
+    FontRequest request;
+    const size_t split = value.find(L';');
+    request.family = std::wstring(value.substr(0, split));
+    for (size_t at = split; at != std::wstring_view::npos;) {
+        const size_t next = value.find(L';', at + 1);
+        const std::wstring_view option = value.substr(at + 1, next == std::wstring_view::npos ? next : next - at - 1);
+        if (option == L"italic") request.italic = true;
+        else if (option.substr(0, 5) == L"wdth=") request.width = std::wcstof(std::wstring(option.substr(5)).c_str(), nullptr);
+        else if (option.substr(0, 6) == L"track=") request.tracking = std::wcstof(std::wstring(option.substr(6)).c_str(), nullptr) / 100.0f;
+        at = next;
+    }
+    return request;
+}
+// Letter spacing from the family's options, `tracking` em after each character.
+void apply_tracking(IDWriteTextLayout* layout, std::wstring_view family, float size, UINT32 length) {
+    if (family.find(L"track=") == std::wstring_view::npos) return;
+    const float tracking = parse_font_request(family).tracking;
+    Microsoft::WRL::ComPtr<IDWriteTextLayout1> spaced;
+    if (tracking != 0.0f && SUCCEEDED(layout->QueryInterface(IID_PPV_ARGS(&spaced))))
+        spaced->SetCharacterSpacing(0.0f, tracking * size, 0.0f, DWRITE_TEXT_RANGE{0, length});
+}
 D2D1_RECT_F rectf(const RECT& r, float inset = 0.0f) {
     return D2D1::RectF(static_cast<float>(r.left) + inset, static_cast<float>(r.top) + inset,
                        static_cast<float>(r.right) - inset, static_cast<float>(r.bottom) - inset);
@@ -57,6 +136,7 @@ bool ModernRenderer::begin(HDC dc, const RECT& bounds, bool premultiplied_alpha)
 void ModernRenderer::finish() {
     if (!drawing_) return;
     while (!layers_.empty()) pop_layer();
+    while (!transforms_.empty()) pop_transform();
     drawing_ = false;
     const HRESULT result = active_->target->EndDraw();
     if (result == D2DERR_RECREATE_TARGET) {
@@ -195,6 +275,71 @@ void ModernRenderer::line(float x1, float y1, float x2, float y2, COLORREF value
     color(value);
     active_->target->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), active_->brush.Get(), stroke, stroke_style_.Get());
 }
+void ModernRenderer::polyline(const std::vector<D2D1_POINT_2F>& points, COLORREF value, float stroke, bool closed,
+                              float opacity) {
+    if (points.size() < 2) return;
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
+    Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(factory_->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink))) return;
+    sink->BeginFigure(points.front(), D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddLines(points.data() + 1, static_cast<UINT32>(points.size() - 1));
+    sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+    if (FAILED(sink->Close())) return;
+    if (!square_stroke_style_) {
+        const auto properties = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
+                                                            D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER);
+        factory_->CreateStrokeStyle(properties, nullptr, 0, &square_stroke_style_);
+    }
+    color(value);
+    active_->brush->SetOpacity(std::clamp(opacity, 0.0f, 1.0f));
+    active_->target->DrawGeometry(geometry.Get(), active_->brush.Get(), stroke, square_stroke_style_.Get());
+    active_->brush->SetOpacity(1.0f);
+}
+void ModernRenderer::ellipse_outline(float x, float y, float rx, float ry, COLORREF value, float stroke, float opacity) {
+    color(value);
+    active_->brush->SetOpacity(std::clamp(opacity, 0.0f, 1.0f));
+    active_->target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), rx, ry), active_->brush.Get(), stroke);
+    active_->brush->SetOpacity(1.0f);
+}
+void ModernRenderer::polygon_linear(const std::vector<D2D1_POINT_2F>& points, COLORREF from, COLORREF to,
+                                    D2D1_POINT_2F start, D2D1_POINT_2F end, float opacity) {
+    const auto geometry = path(points);
+    if (!geometry) return;
+    const auto rgba = [](COLORREF value) {
+        return D2D1::ColorF(GetRValue(value) / 255.0f, GetGValue(value) / 255.0f, GetBValue(value) / 255.0f, 1.0f);
+    };
+    const D2D1_GRADIENT_STOP stops[] = {{0.0f, rgba(from)}, {1.0f, rgba(to)}};
+    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brush;
+    if (FAILED(active_->target->CreateGradientStopCollection(stops, 2, &collection)) ||
+        FAILED(active_->target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(start, end),
+                                                          collection.Get(), &brush))) {
+        polygon(points, to, opacity);
+        return;
+    }
+    brush->SetOpacity(opacity);
+    active_->target->FillGeometry(geometry.Get(), brush.Get());
+}
+void ModernRenderer::push_transform(float degrees, float cx, float cy, float scale, float skew_degrees) {
+    push_transform(degrees, cx, cy, scale, scale, skew_degrees, 0.0f, 0.0f);
+}
+void ModernRenderer::push_transform(float degrees, float cx, float cy, float scale_x, float scale_y, float skew_degrees,
+                                    float dx, float dy) {
+    D2D1_MATRIX_3X2_F current{};
+    active_->target->GetTransform(&current);
+    transforms_.push_back(current);
+    const D2D1_POINT_2F center = D2D1::Point2F(cx, cy);
+    const D2D1::Matrix3x2F local = D2D1::Matrix3x2F::Skew(skew_degrees, 0.0f, center) *
+                                   D2D1::Matrix3x2F::Scale(scale_x, scale_y, center) *
+                                   D2D1::Matrix3x2F::Rotation(degrees, center) *
+                                   D2D1::Matrix3x2F::Translation(dx, dy);
+    active_->target->SetTransform(local * D2D1::Matrix3x2F::ReinterpretBaseType(&current)[0]);
+}
+void ModernRenderer::pop_transform() {
+    if (transforms_.empty()) return;
+    active_->target->SetTransform(transforms_.back());
+    transforms_.pop_back();
+}
 
 IDWriteTextFormat* ModernRenderer::format(float size, int weight, std::wstring_view family) {
     const std::wstring name = family.empty() ? std::wstring(L"Microsoft YaHei UI") : std::wstring(family);
@@ -202,7 +347,30 @@ IDWriteTextFormat* ModernRenderer::format(float size, int weight, std::wstring_v
     auto found = formats_.find(key);
     if (found != formats_.end()) return found->second.Get();
     Microsoft::WRL::ComPtr<IDWriteTextFormat> created;
-    if (FAILED(write_factory_->CreateTextFormat(name.c_str(), nullptr,
+    // A bundled family: its axes set exactly (a variable font has no named
+    // instance for most widths). Characters it lacks, Chinese among them,
+    // fall back to the system's fonts.
+    if (IDWriteFontCollection2* bundled = bundled_font_collection()) {
+        const FontRequest request = parse_font_request(name);
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        Microsoft::WRL::ComPtr<IDWriteFactory6> factory6;
+        if (SUCCEEDED(bundled->FindFamilyName(request.family.c_str(), &index, &exists)) && exists &&
+            SUCCEEDED(write_factory_.As(&factory6))) {
+            const DWRITE_FONT_AXIS_VALUE axes[] = {
+                {DWRITE_FONT_AXIS_TAG_WEIGHT, static_cast<float>(weight)},
+                {DWRITE_FONT_AXIS_TAG_WIDTH, request.width},
+                {DWRITE_FONT_AXIS_TAG_ITALIC, request.italic ? 1.0f : 0.0f},
+            };
+            Microsoft::WRL::ComPtr<IDWriteTextFormat3> variable;
+            if (SUCCEEDED(factory6->CreateTextFormat(request.family.c_str(), bundled, axes, 3, size, L"zh-CN", &variable))) {
+                variable->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                return formats_.emplace(key, std::move(variable)).first->second.Get();
+            }
+        }
+    }
+    const std::wstring system_family = parse_font_request(name).family;
+    if (FAILED(write_factory_->CreateTextFormat(system_family.c_str(), nullptr,
         static_cast<DWRITE_FONT_WEIGHT>(weight), DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", &created))) return nullptr;
     created->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -210,7 +378,7 @@ IDWriteTextFormat* ModernRenderer::format(float size, int weight, std::wstring_v
 }
 
 void ModernRenderer::text(std::wstring_view value, const RECT& bounds, COLORREF value_color,
-                          float size, int weight, UINT flags, std::wstring_view family) {
+                          float size, int weight, UINT flags, std::wstring_view family, float opacity) {
     if (value.empty() || bounds.right <= bounds.left || bounds.bottom <= bounds.top) return;
     IDWriteTextFormat* text_format = format(size, weight, family);
     if (!text_format) return;
@@ -222,6 +390,7 @@ void ModernRenderer::text(std::wstring_view value, const RECT& bounds, COLORREF 
     layout->SetParagraphAlignment((flags & DT_VCENTER) ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER :
                                    (flags & DT_BOTTOM) ? DWRITE_PARAGRAPH_ALIGNMENT_FAR : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     layout->SetWordWrapping((flags & DT_SINGLELINE) ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_WRAP);
+    apply_tracking(layout.Get(), family, size, static_cast<UINT32>(value.size()));
     if (flags & DT_END_ELLIPSIS) {
         Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
         if (SUCCEEDED(write_factory_->CreateEllipsisTrimmingSign(text_format, &sign))) {
@@ -230,10 +399,12 @@ void ModernRenderer::text(std::wstring_view value, const RECT& bounds, COLORREF 
         }
     }
     color(value_color);
+    active_->brush->SetOpacity(std::clamp(opacity, 0.0f, 1.0f));
     // Color fonts draw emoji in color (Segoe UI Emoji) in candidates and the panel.
     active_->target->DrawTextLayout(D2D1::Point2F(static_cast<float>(bounds.left), static_cast<float>(bounds.top)),
                              layout.Get(), active_->brush.Get(),
                              D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    active_->brush->SetOpacity(1.0f);
 }
 
 float ModernRenderer::text_runs(std::wstring_view value, const RECT& bounds, COLORREF base,
@@ -246,6 +417,7 @@ float ModernRenderer::text_runs(std::wstring_view value, const RECT& bounds, COL
     if (FAILED(write_factory_->CreateTextLayout(value.data(), static_cast<UINT32>(value.size()), text_format,
         static_cast<float>(bounds.right - bounds.left), static_cast<float>(bounds.bottom - bounds.top), &layout))) return 0;
     layout->SetParagraphAlignment((flags & DT_VCENTER) ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    apply_tracking(layout.Get(), family, size, static_cast<UINT32>(value.size()));
     // Each run's brush rides on the layout as its drawing effect.
     std::vector<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>> brushes;
     for (const auto& run : runs) {
@@ -273,6 +445,7 @@ int ModernRenderer::measure_text(std::wstring_view value, float size, int weight
     Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
     if (FAILED(write_factory_->CreateTextLayout(value.data(), static_cast<UINT32>(value.size()),
         text_format, 100000, 100000, &layout))) return 0;
+    apply_tracking(layout.Get(), family, size, static_cast<UINT32>(value.size()));
     DWRITE_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics))) return 0;
     const int width = static_cast<int>(std::ceil(metrics.widthIncludingTrailingWhitespace)) + 1;

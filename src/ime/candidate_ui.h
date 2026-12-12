@@ -45,17 +45,45 @@ enum class CandidateStyle {
     Letter,         // "letter": vertical columns on red-ruled letter paper, read right to left
     Metro,          // "metro": stations along a metro line, the pinyin its line badge
     Terminal,       // "term": a terminal prompt, the choice in reverse video
-    Neon            // "neon": neon tubes on a wall, the current word lit
+    Neon,           // "neon": neon tubes on a wall, the current word lit
+    // The game styles: the looks of game interfaces, no game's marks (their
+    // own group in the settings app; candidate_styles/game_*.cpp).
+    GameChannel,    // "channel": a channel takeover; a source ring wired to the rows
+    GameCraft,      // "craft": a crafting grid; the pinyin as blocks, candidates as item slots
+    GameTape,       // "tape": a stuck-on sticker sheet off a video tape
+    GamePrime,      // "prime": a live game-show scoreboard
+    GameRansom,     // "ransom": cut-out paper scraps on a red jagged ground
+    GameTurf,       // "turf": ink drops on a purple puddle
+    GameCards,      // "cards": a hand of cards on a felt table
+    GameField,      // "field": an industrial terminal; modules scanned in yellow
+    GameLoot,       // "loot": a tactical HUD; each word's footprint in the bag
+    GameCrosshair,  // "crosshair": weapon slots, a crosshair on the choice
+    GameFestival,   // "festival": slanted neon blocks, a combo chain
+    GameRing,       // "ring": a radial command wheel
+    GameHit,        // "hit": a kill-feed column
+    GameHack        // "hack": a profiled dossier; glitching text, code points
 };
 
 inline constexpr CandidateStyle kDefaultCandidateStyle = CandidateStyle::AdaptiveFlow;
-inline constexpr std::array<CandidateStyle, 12> kCandidateStyles{
+inline constexpr std::array<CandidateStyle, 26> kCandidateStyles{
     CandidateStyle::CursorRail, CandidateStyle::ModernType,
     CandidateStyle::FloatingGlass, CandidateStyle::AdaptiveFlow,
     CandidateStyle::Capsule, CandidateStyle::ColumnList,
     CandidateStyle::SplitFlap, CandidateStyle::Highlighter,
     CandidateStyle::Letter, CandidateStyle::Metro,
-    CandidateStyle::Terminal, CandidateStyle::Neon};
+    CandidateStyle::Terminal, CandidateStyle::Neon,
+    CandidateStyle::GameChannel, CandidateStyle::GameCraft,
+    CandidateStyle::GameTape, CandidateStyle::GamePrime,
+    CandidateStyle::GameRansom, CandidateStyle::GameTurf,
+    CandidateStyle::GameCards, CandidateStyle::GameField,
+    CandidateStyle::GameLoot, CandidateStyle::GameCrosshair,
+    CandidateStyle::GameFestival, CandidateStyle::GameRing,
+    CandidateStyle::GameHit, CandidateStyle::GameHack};
+
+// A game style draws one fixed look in either theme.
+[[nodiscard]] constexpr bool candidate_style_is_game(CandidateStyle style) noexcept {
+    return style >= CandidateStyle::GameChannel && style <= CandidateStyle::GameHack;
+}
 
 // Adaptive Flow's three forms, chosen from the measured candidates.
 enum class CandidateFlowForm {
@@ -165,11 +193,20 @@ struct CandidateLayoutRetryDecision {
     UINT delay_ms = 0;
 };
 
+// 随机风格: how often the candidate window turns to another style from the
+// chosen ones ("off", "each": every time it appears, "5m", "30m", "1h",
+// "1d"). It only ever turns as the window appears, never while typing.
+enum class CandidateShuffle { Off, EachShow, Minutes5, Minutes30, Hourly, Daily };
+
 struct CandidateWindowOptions {
     CandidateThemeMode theme_mode = CandidateThemeMode::System;
     bool show_key_hints = true;
     CandidateTextSize text_size = CandidateTextSize::Standard;
     CandidateStyle style = kDefaultCandidateStyle;
+    CandidateShuffle shuffle = CandidateShuffle::Off;
+    // The styles the shuffle takes turns with, in kCandidateStyles order.
+    // Fewer than two: the shuffle keeps `style`.
+    std::vector<CandidateStyle> shuffle_pool;
 };
 
 // Filled from the design tokens (assets/branding/theme/design_tokens.json):
@@ -346,6 +383,10 @@ struct CandidateLayoutResult {
     bool action_button_visible = false;
     int action_button_size_px = 0;
     int action_button_gap_px = 0;
+    // Game styles: the plan's pixel scale (DPI times the chosen text size
+    // over the standard one), and the readout bar under the candidates.
+    float game_scale = 1.0f;
+    RECT footer_rect{};
     std::vector<CandidateItemLayout> items;
 };
 
@@ -426,6 +467,22 @@ std::wstring candidate_text_size_to_string(CandidateTextSize size);
 // missing key, a value from a newer version) falls back to the default style.
 CandidateStyle parse_candidate_style(const std::wstring& value) noexcept;
 std::wstring candidate_style_to_string(CandidateStyle style);
+// True for a style id the window knows ("flow", "channel", ...).
+bool known_candidate_style(const std::wstring& value) noexcept;
+CandidateShuffle parse_candidate_shuffle(const std::wstring& value) noexcept;
+std::wstring candidate_shuffle_to_string(CandidateShuffle shuffle);
+// "channel,craft,...": known ids only, each once, in kCandidateStyles order.
+std::vector<CandidateStyle> parse_candidate_style_list(const std::wstring& value);
+std::wstring candidate_style_list_to_string(const std::vector<CandidateStyle>& styles);
+// The shuffle's turn `turn` through `pool`: every style once a round, each
+// round in an order of its own, never the same style twice running. The same
+// pool and turn give the same style in every program, so a timed shuffle
+// shows one style everywhere without anything shared between them.
+CandidateStyle shuffled_candidate_style(const std::vector<CandidateStyle>& pool, unsigned long long turn) noexcept;
+// A timed shuffle's turn: whole periods since 1601, from the minutes in UTC
+// (5m, 30m, 1h) or in local time (1d, so the day turns at midnight).
+unsigned long long candidate_shuffle_turn(CandidateShuffle shuffle, unsigned long long utc_minutes,
+                                          unsigned long long local_minutes) noexcept;
 const wchar_t* candidate_font_family(CandidateFontFace face) noexcept;
 CandidateThemePalette make_candidate_palette(CandidateThemeMode mode, bool system_dark,
                                              CandidateStyle style = kDefaultCandidateStyle);

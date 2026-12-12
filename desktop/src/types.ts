@@ -1,8 +1,13 @@
 export type Theme = 'system' | 'light' | 'dark';
 // Candidate window styles: Cursor Rail, Modern Type, Floating Glass, Adaptive
 // Flow, Capsule, Column List, Split-Flap and Highlighter, by their native ids.
-export const candidateStyleIds = ['rail', 'type', 'glass', 'flow', 'capsule', 'column', 'flap', 'marker', 'letter', 'metro', 'term', 'neon'] as const;
+export const candidateStyleIds = ['rail', 'type', 'glass', 'flow', 'capsule', 'column', 'flap', 'marker', 'letter', 'metro', 'term', 'neon',
+  'channel', 'craft', 'tape', 'prime', 'ransom', 'turf', 'cards', 'field', 'loot', 'crosshair', 'festival', 'ring', 'hit', 'hack'] as const;
 export type CandidateStyle = (typeof candidateStyleIds)[number];
+// 随机风格: how often the candidate window turns to another of the chosen
+// styles: every time it appears, or after 5 or 30 minutes, an hour, a day.
+export const styleShuffleChoices = ['off', 'each', '5m', '30m', '1h', '1d'] as const;
+export type StyleShuffle = (typeof styleShuffleChoices)[number];
 // Fuzzy pinyin pairs, written as the native settings store them.
 export type FuzzyPair = 'z-zh' | 'c-ch' | 's-sh' | 'n-l' | 'f-h' | 'r-l' | 'an-ang' | 'en-eng' | 'in-ing' | 'ian-iang' | 'uan-uang';
 export type DoublePinyin = 'none' | 'xiaohe' | 'ziranma';
@@ -17,6 +22,10 @@ export interface Settings {
   theme: Theme;
   textSize: number;
   candidateStyle: CandidateStyle;
+  // The shuffle and the styles it takes turns with (candidateStyle stays the
+  // style for when it is off).
+  styleShuffle: StyleShuffle;
+  styleShufflePool: CandidateStyle[];
   // Spelling correction and Chinese-English mixed input (on by default),
   // fuzzy pinyin pairs (none by default) and the double-pinyin scheme.
   typoCorrection: boolean;

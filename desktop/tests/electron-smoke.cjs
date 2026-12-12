@@ -258,9 +258,13 @@ function savedFiles(directory, includeSettings = true) {
 // The Appearance preview shows this fixed sample (previewSample in CandidatePreview.tsx).
 const previewPinyin = "sui'bian";
 const previewWords = ['随便', '岁', '随', '碎', '虽', '遂', '穗', '隋', '髓', '祟', '燧', '邃'];
-const candidateStyleOrder = ['rail', 'type', 'glass', 'flow', 'capsule', 'column', 'flap', 'marker', 'letter', 'metro', 'term', 'neon'];
-// The gallery's groups of four: two of 经典, one of 创意 (StyleGallery.tsx).
-const candidateStyleGroups = [candidateStyleOrder.slice(0, 4), candidateStyleOrder.slice(4, 8), candidateStyleOrder.slice(8)];
+const candidateStyleOrder = ['rail', 'type', 'glass', 'flow', 'capsule', 'column', 'flap', 'marker', 'letter', 'metro', 'term', 'neon',
+  'channel', 'craft', 'tape', 'prime', 'ransom', 'turf', 'cards', 'field', 'loot', 'crosshair', 'festival', 'ring', 'hit', 'hack'];
+const gameStyles = candidateStyleOrder.slice(12);
+// The gallery's groups of four, never mixing categories: two of 经典, one of
+// 创意, four of 游戏 (StyleGallery.tsx).
+const candidateStyleGroups = [candidateStyleOrder.slice(0, 8), candidateStyleOrder.slice(8, 12), gameStyles]
+  .flatMap(items => Array.from({ length: Math.ceil(items.length / 4) }, (_, index) => items.slice(index * 4, index * 4 + 4)));
 
 async function waitPreviewCandidates(expected, snapshots) {
   await page.waitForFunction(words => {
@@ -328,7 +332,7 @@ async function collectCandidatePages(label, selector, snapshots) {
       const bounds = element.getBoundingClientRect();
       const parent = element.closest('.paged-candidate-items').getBoundingClientRect();
       return { text: element.querySelector('.candidate-word')?.textContent || element.firstChild?.textContent, title: element.title,
-        number: element.querySelector('.candidate-number')?.textContent, top: bounds.top, bottom: bounds.bottom,
+        number: element.querySelector('.candidate-number')?.textContent, top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right,
         inside: bounds.left >= parent.left - 1 && bounds.right <= parent.right + 1 };
     }));
     assert(measurements.length, `${label}: page ${i + 1} has no candidates`);
@@ -346,6 +350,10 @@ async function collectCandidatePages(label, selector, snapshots) {
       const chips = measurements.slice(1);
       assert(chips.every(item => Math.abs(item.top - chips[0].top) <= 1 && Math.abs(item.bottom - chips[0].bottom) <= 1), `${label}: chips on more than one row`);
       if (chips.length) assert(chips[0].top >= measurements[0].bottom - 1, `${label}: focus row is not above the chips`);
+    } else if (arrangement === 'ring') {
+      // Commo Ring: the candidates sit apart round its dial.
+      const apart = (a, b) => a.bottom <= b.top + 1 || b.bottom <= a.top + 1 || a.right <= b.left + 1 || b.right <= a.left + 1;
+      assert(measurements.every((item, index) => measurements.slice(index + 1).every(other => apart(item, other))), `${label}: candidates overlap on the dial`);
     } else {
       assert.equal(arrangement, 'column', `${label}: unknown arrangement`);
       assert(measurements.every((item, index) => !index || item.top >= measurements[index - 1].bottom - 1), `${label}: rows overlap`);
@@ -664,10 +672,19 @@ async function run() {
     // 创意 turns straight to the creative group; the switch follows the group in view.
     await category('创意').click();
     await groupInView(2);
-    assert.equal(await next.isDisabled(), true);
     assert.equal(await category('创意').getAttribute('aria-pressed'), 'true');
     assert.equal(await category('经典').getAttribute('aria-pressed'), 'false');
     await screenshot('style-carousel-creative');
+    // 游戏 turns to the first game group; its last group ends the carousel.
+    await category('游戏').click();
+    await groupInView(3);
+    assert.equal(await category('游戏').getAttribute('aria-pressed'), 'true');
+    await screenshot('style-carousel-game');
+    for (let index = 4; index < candidateStyleGroups.length; ++index) {
+      await next.click();
+      await groupInView(index);
+    }
+    assert.equal(await next.isDisabled(), true);
     await category('经典').click();
     await groupInView(0);
     const styles = {};
@@ -687,10 +704,15 @@ async function run() {
         form: await page.locator('.ime-preview').getAttribute('data-form'), pages: snapshots.length };
       await screenshot(`style-${style}`);
     }
-    // Column List stacks its rows and keeps the fullest page's height.
-    assert.equal(styles.column.arrangement, 'column');
-    for (const style of ['capsule', 'flap', 'marker', 'letter', 'metro', 'term', 'neon']) assert.equal(styles[style].arrangement, 'row');
-    // 更多: all twelve at once, four to a row, under 经典 and 创意; a pick there applies at once.
+    // Column List stacks its rows and keeps the fullest page's height; so do
+    // Channel Takeover and Hit Confirm. Commo Ring sets its five round a dial.
+    for (const style of ['column', 'channel', 'hit']) assert.equal(styles[style].arrangement, 'column');
+    assert.equal(styles.ring.arrangement, 'ring');
+    for (const style of ['capsule', 'flap', 'marker', 'letter', 'metro', 'term', 'neon', ...gameStyles.filter(id => !['channel', 'hit', 'ring'].includes(id))])
+      assert.equal(styles[style].arrangement, 'row');
+    // Game styles show five candidates a page.
+    for (const style of gameStyles) assert.equal(styles[style].pages, Math.ceil(previewWords.length / 5), `${style}: not five a page`);
+    // 更多: all of them at once, four to a row, under 经典, 创意 and 游戏; a pick there applies at once.
     await page.getByRole('button', { name: '更多', exact: true }).click();
     const overview = page.getByRole('dialog', { name: '全部候选框风格', exact: true });
     await overview.waitFor();
@@ -702,9 +724,11 @@ async function run() {
       assert.equal(new Set(row).size, 1, `Overview row ${index + 1} does not share one line.`);
       if (index) assert(row[0] > tops[(index - 1) * 4], `Overview row ${index + 1} is not below the one before.`);
     }
-    assert.deepEqual(await overview.locator('.overview-heading h3').allTextContents(), ['经典', '创意']);
+    assert.deepEqual(await overview.locator('.overview-heading h3').allTextContents(), ['经典', '创意', '游戏']);
     assert.deepEqual(await overview.locator('.overview-section').nth(1).locator('.style-card input').evaluateAll(inputs => inputs.map(input => input.value)),
       candidateStyleGroups[2], 'The 创意 section holds the creative styles.');
+    assert.deepEqual(await overview.locator('.overview-section').nth(2).locator('.style-card input').evaluateAll(inputs => inputs.map(input => input.value)),
+      gameStyles, 'The 游戏 section holds the game styles.');
     assert.equal(await overview.locator('.style-card.active input').getAttribute('value'), candidateStyleOrder.at(-1));
     await screenshot('style-overview');
     await overview.locator('.style-card:has(input[value="glass"])').click();
@@ -712,6 +736,21 @@ async function run() {
     assert.equal(await overview.locator('.style-card.active input').getAttribute('value'), 'glass');
     await page.keyboard.press('Escape');
     await overview.waitFor({ state: 'detached' });
+    // 随机风格: a frequency starts the shuffle with the game styles; the
+    // chips add and remove styles; 关闭 stops it and keeps the pool.
+    const shuffle = page.getByRole('radiogroup', { name: '随机换风格的频率', exact: true });
+    await shuffle.getByText('每次出现', { exact: true }).click();
+    let shuffled = await waitState(value => value.settings.styleShuffle === 'each');
+    assert.deepEqual(shuffled.settings.styleShufflePool, gameStyles);
+    assert.equal(native('state').settings.styleShuffle, 'each');
+    await page.getByRole('group', { name: '参与轮换的经典风格', exact: true }).getByRole('button', { name: '光标轨道', exact: true }).click();
+    shuffled = await waitState(value => value.settings.styleShufflePool.includes('rail'));
+    assert.deepEqual(native('state').settings.styleShufflePool, ['rail', ...gameStyles]);
+    await screenshot('style-shuffle');
+    await shuffle.getByText('关闭', { exact: true }).click();
+    shuffled = await waitState(value => value.settings.styleShuffle === 'off');
+    assert.deepEqual(shuffled.settings.styleShufflePool, ['rail', ...gameStyles]);
+    assert.equal(shuffled.settings.candidateStyle, 'glass');
     // The gallery turns to the chosen style's group.
     await page.waitForFunction(() => document.querySelector('.carousel-dots i:first-child')?.classList.contains('on'));
     await page.waitForFunction(() => {

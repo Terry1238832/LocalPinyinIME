@@ -3,6 +3,7 @@
 #include "globals.h"
 #include "guids.h"
 #include "chinese_punctuation.h"
+#include "game_tally.h"
 #include "../common/logging.h"
 #include "../clipboard/picture_clipboard.h"
 #include "../common/utf_utils.h"
@@ -1318,6 +1319,15 @@ HRESULT TextService::OnTestKeyDown(ITfContext* context, WPARAM wparam, LPARAM lp
 void TextService::note_key_left_to_application(unsigned long key, LPARAM lparam) {
     if (is_modifier_key(key) || key == noted_key_) return;
     noted_key_ = key;
+    // The game styles' readouts: a committed character deleted, a message
+    // sent (Shift+Enter is a new line). Only counts, never in a secure field.
+    if (!secure_mode_) {
+        const auto modifiers = current_modifier_key_state(key_state_reader_, key_state_reader_context_);
+        if (!modifiers.ctrl && !modifiers.alt && !modifiers.win) {
+            if (key == VK_BACK) game_tally().erase(GetTickCount64());
+            else if (key == VK_RETURN && !modifiers.shift) game_tally().send(GetTickCount64());
+        }
+    }
     // The application typed something after the word Space corrected.
     english_correction_ = EnglishCorrection{};
     // Bit 30: the key was already down, a repeat of a held key.
@@ -2025,6 +2035,7 @@ bool TextService::handle_chinese_key(ITfContext* context, WPARAM wparam, BOOL* e
         const bool upper = literal && (modifiers.shift != caps_lock_on(key_state_reader_, key_state_reader_context_));
         composing_.push_back(upper ? static_cast<wchar_t>(wparam)
                                    : static_cast<wchar_t>(std::towlower(static_cast<wint_t>(wparam))));
+        if (!secure_mode_) game_tally().letter(GetTickCount64());
         selected_index_ = 0;
         refresh_candidates();
         update_composition(context);
@@ -2051,6 +2062,7 @@ bool TextService::handle_chinese_key(ITfContext* context, WPARAM wparam, BOOL* e
         if (composing_.empty()) {
             return false;
         }
+        if (!secure_mode_) game_tally().key(GetTickCount64());
         composing_.pop_back();
         selected_index_ = 0;
         if (composing_.empty()) {
@@ -2839,7 +2851,8 @@ HRESULT TextService::commit_prediction(ITfContext* context) {
     }
     if (candidate_ui_element_session_.host_managed())
         selected_index_ = candidate_ui_element_session_.selected_index();
-    const std::wstring extension = candidates_[std::min(selected_index_, candidates_.size() - 1)].text;
+    const size_t extension_index = std::min(selected_index_, candidates_.size() - 1);
+    const std::wstring extension = candidates_[extension_index].text;
     context->AddRef();
     // Close the UI and its edit monitor before inserting. Accepted extensions
     // are never treated as typed pinyin, and the surrounding document is never
@@ -2847,6 +2860,7 @@ HRESULT TextService::commit_prediction(ITfContext* context) {
     dismiss_prediction(L"prediction_accepted");
     const HRESULT hr = composition_.insert_text(context, client_id_, extension);
     if (SUCCEEDED(hr)) {
+        if (!secure_mode_) game_tally().pick(extension, extension_index, GetTickCount64());
         remember_committed_text(context, extension);
         start_prediction(context);
     }
@@ -2888,6 +2902,7 @@ HRESULT TextService::commit_selected(ITfContext* context) {
         }
         return hr;
     }
+    if (!secure_mode_) game_tally().pick(committed, selected_index_, GetTickCount64());
     engine().learn(learned_pinyin, committed, selected_index_ == 0, preceding_committed_text_);
     extend_phrase_run(context, learned_pinyin, committed, preceding_committed_text_);
     remember_committed_text(context, committed);

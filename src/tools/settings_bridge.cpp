@@ -233,6 +233,8 @@ std::string settings_json(const SettingsStore& store) {
     return "{\"theme\":" + json_string(candidate_theme_mode_to_string(candidate.theme_mode)) +
            ",\"textSize\":" + std::to_string(candidate_text_size_level(candidate.text_size)) +
            ",\"candidateStyle\":" + json_string(candidate_style_to_string(candidate.style)) +
+           ",\"styleShuffle\":" + json_string(candidate_shuffle_to_string(candidate.shuffle)) +
+           ",\"styleShufflePool\":" + ids_json(candidate_style_list_to_string(candidate.shuffle_pool)) +
            ",\"shiftToggleEnabled\":" + (input.shift_toggle_enabled ? "true" : "false") +
            ",\"predictionEnabled\":" + (input.prediction_enabled ? "true" : "false") +
            ",\"typoCorrection\":" + (input.engine.typo_correction ? "true" : "false") +
@@ -648,6 +650,11 @@ std::string run(const std::vector<std::wstring>& args) {
             else if (key == L"usageDomains")
                 require(value.empty() || usage_domains_to_string(parse_usage_domains(value)) == value,
                         L"常用场景选项无效。");
+            else if (key == L"styleShuffle")
+                require(candidate_shuffle_to_string(parse_candidate_shuffle(value)) == value, L"随机风格的频率无效。");
+            else if (key == L"styleShufflePool")
+                require(value.empty() || candidate_style_list_to_string(parse_candidate_style_list(value)).size() == value.size(),
+                        L"随机风格的候选框风格无效。");
             else require(false, L"未知的设置项。");
             named.emplace_back(key, value);
         }
@@ -666,6 +673,8 @@ std::string run(const std::vector<std::wstring>& args) {
             else if (key == L"doublePinyin") input.engine.double_pinyin = parse_double_pinyin(value);
             else if (key == L"fuzzyPinyin") input.engine.fuzzy = parse_fuzzy_pinyin(value);
             else if (key == L"usageDomains") input.engine.domains = parse_usage_domains(value);
+            else if (key == L"styleShuffle") candidate.shuffle = parse_candidate_shuffle(value);
+            else if (key == L"styleShufflePool") candidate.shuffle_pool = parse_candidate_style_list(value);
             else if (key == L"digitPeriod") input.digit_period = value == L"true";
             else if (key == L"digitPunctuation") input.digit_punctuation = value == L"true";
             else if (key == L"letterPunctuation") input.letter_punctuation = value == L"true";

@@ -187,6 +187,7 @@ private:
     bool position_and_show_current_layout();
     void maybe_recover_from_shell_cloak();
     void reload_options();
+    void apply_shuffle();
     void update_fonts(int dpi);
     // The layout input for the current state; shared by the IME and the
     // capture tool so both measure and lay out identically.
@@ -228,6 +229,13 @@ private:
     CandidateWindowOwnerInfo owner_info_{};
     bool has_cached_show_state_ = false;
     CandidateWindowOptions options_;
+    // 随机风格: the style the shuffle shows now, chosen as the window appears
+    // (shuffle_due_), and how many times it has appeared (the "each" turns,
+    // from a start of this program's own).
+    CandidateStyle shuffle_style_ = kDefaultCandidateStyle;
+    CandidateShuffle shuffle_mode_ = CandidateShuffle::Off;
+    bool shuffle_due_ = true;
+    unsigned long long shuffle_shows_ = 0;
     CandidateThemePalette palette_;
     ModernRenderer renderer_;
     CandidateLayoutResult layout_;

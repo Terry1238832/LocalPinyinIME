@@ -481,6 +481,7 @@ HWND CandidateWindow::async_target() {
 }
 
 void CandidateWindow::hide(const wchar_t*) {
+    shuffle_due_ = true;
     cancel_pointer_interaction();
     stop_motion();
     end_settings_opening();
@@ -886,9 +887,41 @@ void CandidateWindow::notify_ime_window_hidden(HWND hwnd) noexcept {
 void CandidateWindow::reload_options() {
     SettingsStore store;
     options_ = store.load_candidate_options();
+    apply_shuffle();
     palette_ = high_contrast_enabled()
         ? make_high_contrast_candidate_palette()
         : make_candidate_palette(options_.theme_mode, windows_apps_use_dark_theme(), options_.style);
+}
+
+// 随机风格: a new style only as the window appears (or when the settings no
+// longer allow the one shown), so it never changes under the typing.
+void CandidateWindow::apply_shuffle() {
+    const auto& pool = options_.shuffle_pool;
+    // It takes two styles to take turns; with fewer the chosen style stays.
+    if (options_.shuffle == CandidateShuffle::Off || pool.size() < 2) {
+        shuffle_mode_ = CandidateShuffle::Off;
+        return;
+    }
+    const bool allowed = std::find(pool.begin(), pool.end(), shuffle_style_) != pool.end();
+    if (shuffle_due_ || !allowed || shuffle_mode_ != options_.shuffle) {
+        unsigned long long turn = 0;
+        if (options_.shuffle == CandidateShuffle::EachShow) {
+            if (shuffle_shows_ == 0) shuffle_shows_ = GetTickCount64() ^ (static_cast<unsigned long long>(GetCurrentProcessId()) << 20);
+            turn = ++shuffle_shows_;
+        } else {
+            FILETIME utc{}, local{};
+            GetSystemTimeAsFileTime(&utc);
+            if (!FileTimeToLocalFileTime(&utc, &local)) local = utc;
+            const auto minutes = [](const FILETIME& time) {
+                return ((static_cast<unsigned long long>(time.dwHighDateTime) << 32) | time.dwLowDateTime) / 600000000ULL;
+            };
+            turn = candidate_shuffle_turn(options_.shuffle, minutes(utc), minutes(local));
+        }
+        shuffle_style_ = shuffled_candidate_style(pool, turn);
+        shuffle_mode_ = options_.shuffle;
+        shuffle_due_ = false;
+    }
+    options_.style = shuffle_style_;
 }
 
 void CandidateWindow::update_fonts(int dpi) {

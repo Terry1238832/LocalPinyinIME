@@ -112,6 +112,20 @@ CandidateLayoutResult layout_letter(const CandidateLayoutInput& input);
 CandidateLayoutResult layout_metro(const CandidateLayoutInput& input);
 CandidateLayoutResult layout_terminal(const CandidateLayoutInput& input);
 CandidateLayoutResult layout_neon(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_channel(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_craft(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_tape(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_prime(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_ransom(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_turf(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_cards(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_field(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_loot(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_crosshair(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_festival(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_ring(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_hit(const CandidateLayoutInput& input);
+CandidateLayoutResult layout_game_hack(const CandidateLayoutInput& input);
 
 void paint_adaptive_flow(const CandidatePaintContext& context);
 void paint_cursor_rail(const CandidatePaintContext& context);
@@ -125,6 +139,20 @@ void paint_letter(const CandidatePaintContext& context);
 void paint_metro(const CandidatePaintContext& context);
 void paint_terminal(const CandidatePaintContext& context);
 void paint_neon(const CandidatePaintContext& context);
+void paint_game_channel(const CandidatePaintContext& context);
+void paint_game_craft(const CandidatePaintContext& context);
+void paint_game_tape(const CandidatePaintContext& context);
+void paint_game_prime(const CandidatePaintContext& context);
+void paint_game_ransom(const CandidatePaintContext& context);
+void paint_game_turf(const CandidatePaintContext& context);
+void paint_game_cards(const CandidatePaintContext& context);
+void paint_game_field(const CandidatePaintContext& context);
+void paint_game_loot(const CandidatePaintContext& context);
+void paint_game_crosshair(const CandidatePaintContext& context);
+void paint_game_festival(const CandidatePaintContext& context);
+void paint_game_ring(const CandidatePaintContext& context);
+void paint_game_hit(const CandidatePaintContext& context);
+void paint_game_hack(const CandidatePaintContext& context);
 
 RECT marker_adaptive_flow(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 // Flow's drop `t` into a move from `from` to `to`.
@@ -140,6 +168,23 @@ RECT marker_letter(const CandidateLayoutResult& layout, std::optional<size_t> ho
 RECT marker_metro(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 RECT marker_terminal(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
 RECT marker_neon(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_channel(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_craft(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_tape(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_prime(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_ransom(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_turf(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_cards(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_field(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_loot(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_crosshair(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_festival(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_ring(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_hit(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+RECT marker_game_hack(const CandidateLayoutResult& layout, std::optional<size_t> hovered);
+// The game styles' focus timing and curve (game_core.cpp).
+ULONGLONG game_motion_ms(CandidateStyle style) noexcept;
+RECT game_marker_frame(CandidateStyle style, const RECT& from, const RECT& to, float t) noexcept;
 RECT track_cursor_rail(const CandidateLayoutResult& layout);
 
 }  // namespace candidate_styles

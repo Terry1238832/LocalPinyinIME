@@ -421,6 +421,49 @@ CandidateThemePalette make_candidate_palette(CandidateThemeMode mode, bool syste
             palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_neon_dark)
                            : LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_neon_light);
             break;
+        // A game style keeps its one look in both themes.
+        case CandidateStyle::GameChannel:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_channel_dark);
+            break;
+        case CandidateStyle::GameCraft:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_craft_dark);
+            break;
+        case CandidateStyle::GameTape:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_tape_dark);
+            break;
+        case CandidateStyle::GamePrime:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_prime_dark);
+            break;
+        case CandidateStyle::GameRansom:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_ransom_dark);
+            break;
+        case CandidateStyle::GameTurf:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_turf_dark);
+            break;
+        case CandidateStyle::GameCards:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_cards_dark);
+            break;
+        case CandidateStyle::GameField:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_field_dark);
+            break;
+        case CandidateStyle::GameLoot:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_loot_dark);
+            break;
+        case CandidateStyle::GameCrosshair:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_crosshair_dark);
+            break;
+        case CandidateStyle::GameFestival:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_festival_dark);
+            break;
+        case CandidateStyle::GameRing:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_ring_dark);
+            break;
+        case CandidateStyle::GameHit:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_hit_dark);
+            break;
+        case CandidateStyle::GameHack:
+            palette = LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_hack_dark);
+            break;
         case CandidateStyle::AdaptiveFlow:
         default:
             palette = dark ? LOCALPINYIN_CANDIDATE_PALETTE(tokens::candidate_flow_dark)
@@ -477,7 +520,125 @@ CandidateStyle parse_candidate_style(const std::wstring& value) noexcept {
     if (lowered == L"metro") return CandidateStyle::Metro;
     if (lowered == L"term") return CandidateStyle::Terminal;
     if (lowered == L"neon") return CandidateStyle::Neon;
+    if (lowered == L"channel") return CandidateStyle::GameChannel;
+    if (lowered == L"craft") return CandidateStyle::GameCraft;
+    if (lowered == L"tape") return CandidateStyle::GameTape;
+    if (lowered == L"prime") return CandidateStyle::GamePrime;
+    if (lowered == L"ransom") return CandidateStyle::GameRansom;
+    if (lowered == L"turf") return CandidateStyle::GameTurf;
+    if (lowered == L"cards") return CandidateStyle::GameCards;
+    if (lowered == L"field") return CandidateStyle::GameField;
+    if (lowered == L"loot") return CandidateStyle::GameLoot;
+    if (lowered == L"crosshair") return CandidateStyle::GameCrosshair;
+    if (lowered == L"festival") return CandidateStyle::GameFestival;
+    if (lowered == L"ring") return CandidateStyle::GameRing;
+    if (lowered == L"hit") return CandidateStyle::GameHit;
+    if (lowered == L"hack") return CandidateStyle::GameHack;
     return kDefaultCandidateStyle;
+}
+
+bool known_candidate_style(const std::wstring& value) noexcept {
+    return candidate_style_to_string(parse_candidate_style(value)) == lower_ascii(value);
+}
+
+CandidateShuffle parse_candidate_shuffle(const std::wstring& value) noexcept {
+    const std::wstring lowered = lower_ascii(value);
+    if (lowered == L"each") return CandidateShuffle::EachShow;
+    if (lowered == L"5m") return CandidateShuffle::Minutes5;
+    if (lowered == L"30m") return CandidateShuffle::Minutes30;
+    if (lowered == L"1h") return CandidateShuffle::Hourly;
+    if (lowered == L"1d") return CandidateShuffle::Daily;
+    return CandidateShuffle::Off;
+}
+
+std::wstring candidate_shuffle_to_string(CandidateShuffle shuffle) {
+    switch (shuffle) {
+        case CandidateShuffle::EachShow: return L"each";
+        case CandidateShuffle::Minutes5: return L"5m";
+        case CandidateShuffle::Minutes30: return L"30m";
+        case CandidateShuffle::Hourly: return L"1h";
+        case CandidateShuffle::Daily: return L"1d";
+        case CandidateShuffle::Off: break;
+    }
+    return L"off";
+}
+
+std::vector<CandidateStyle> parse_candidate_style_list(const std::wstring& value) {
+    std::vector<bool> chosen(kCandidateStyles.size(), false);
+    size_t start = 0;
+    while (start <= value.size()) {
+        const size_t comma = (std::min)(value.find(L',', start), value.size());
+        const std::wstring id = value.substr(start, comma - start);
+        if (known_candidate_style(id)) {
+            const auto style = parse_candidate_style(id);
+            for (size_t index = 0; index < kCandidateStyles.size(); ++index)
+                if (kCandidateStyles[index] == style) chosen[index] = true;
+        }
+        start = comma + 1;
+    }
+    std::vector<CandidateStyle> styles;
+    for (size_t index = 0; index < kCandidateStyles.size(); ++index)
+        if (chosen[index]) styles.push_back(kCandidateStyles[index]);
+    return styles;
+}
+
+std::wstring candidate_style_list_to_string(const std::vector<CandidateStyle>& styles) {
+    std::wstring text;
+    for (const auto style : styles) {
+        if (!text.empty()) text += L',';
+        text += candidate_style_to_string(style);
+    }
+    return text;
+}
+
+namespace {
+// splitmix64: a small, well-mixed generator; the same seed gives the same
+// numbers on every machine.
+unsigned long long shuffle_mix(unsigned long long& state) noexcept {
+    unsigned long long z = (state += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+// Round `round`'s order of n styles (Fisher-Yates from the round number).
+std::vector<size_t> shuffle_round(size_t n, unsigned long long round) {
+    std::vector<size_t> order(n);
+    for (size_t index = 0; index < n; ++index) order[index] = index;
+    unsigned long long state = round * 0x2545F4914F6CDD1DULL + 0x5851F42D4C957F2DULL;
+    for (size_t index = n - 1; index > 0; --index)
+        std::swap(order[index], order[static_cast<size_t>(shuffle_mix(state) % (index + 1))]);
+    return order;
+}
+}  // namespace
+
+CandidateStyle shuffled_candidate_style(const std::vector<CandidateStyle>& pool, unsigned long long turn) noexcept {
+    if (pool.empty()) return kDefaultCandidateStyle;
+    const size_t n = pool.size();
+    if (n < 3) return pool[static_cast<size_t>(turn % n)];
+    try {
+        const unsigned long long round = turn / n;
+        auto order = shuffle_round(n, round);
+        // A round never starts with the style the round before ended on (the
+        // swap moves only its first two, so that end stands).
+        if (round > 0 && order[0] == shuffle_round(n, round - 1)[n - 1]) std::swap(order[0], order[1]);
+        return pool[order[static_cast<size_t>(turn % n)]];
+    } catch (...) {
+        return pool[static_cast<size_t>(turn % n)];
+    }
+}
+
+unsigned long long candidate_shuffle_turn(CandidateShuffle shuffle, unsigned long long utc_minutes,
+                                          unsigned long long local_minutes) noexcept {
+    switch (shuffle) {
+        case CandidateShuffle::Minutes5: return utc_minutes / 5;
+        case CandidateShuffle::Minutes30: return utc_minutes / 30;
+        case CandidateShuffle::Hourly: return utc_minutes / 60;
+        case CandidateShuffle::Daily: return local_minutes / (24 * 60);
+        case CandidateShuffle::Off:
+        case CandidateShuffle::EachShow: break;
+    }
+    return 0;
 }
 
 std::wstring candidate_style_to_string(CandidateStyle style) {
@@ -493,6 +654,20 @@ std::wstring candidate_style_to_string(CandidateStyle style) {
         case CandidateStyle::Metro: return L"metro";
         case CandidateStyle::Terminal: return L"term";
         case CandidateStyle::Neon: return L"neon";
+        case CandidateStyle::GameChannel: return L"channel";
+        case CandidateStyle::GameCraft: return L"craft";
+        case CandidateStyle::GameTape: return L"tape";
+        case CandidateStyle::GamePrime: return L"prime";
+        case CandidateStyle::GameRansom: return L"ransom";
+        case CandidateStyle::GameTurf: return L"turf";
+        case CandidateStyle::GameCards: return L"cards";
+        case CandidateStyle::GameField: return L"field";
+        case CandidateStyle::GameLoot: return L"loot";
+        case CandidateStyle::GameCrosshair: return L"crosshair";
+        case CandidateStyle::GameFestival: return L"festival";
+        case CandidateStyle::GameRing: return L"ring";
+        case CandidateStyle::GameHit: return L"hit";
+        case CandidateStyle::GameHack: return L"hack";
         case CandidateStyle::AdaptiveFlow:
         default: return L"flow";
     }
@@ -539,6 +714,20 @@ CandidateLayoutResult make_candidate_layout(const CandidateLayoutInput& input) {
         case CandidateStyle::Metro: return candidate_styles::layout_metro(input);
         case CandidateStyle::Terminal: return candidate_styles::layout_terminal(input);
         case CandidateStyle::Neon: return candidate_styles::layout_neon(input);
+        case CandidateStyle::GameChannel: return candidate_styles::layout_game_channel(input);
+        case CandidateStyle::GameCraft: return candidate_styles::layout_game_craft(input);
+        case CandidateStyle::GameTape: return candidate_styles::layout_game_tape(input);
+        case CandidateStyle::GamePrime: return candidate_styles::layout_game_prime(input);
+        case CandidateStyle::GameRansom: return candidate_styles::layout_game_ransom(input);
+        case CandidateStyle::GameTurf: return candidate_styles::layout_game_turf(input);
+        case CandidateStyle::GameCards: return candidate_styles::layout_game_cards(input);
+        case CandidateStyle::GameField: return candidate_styles::layout_game_field(input);
+        case CandidateStyle::GameLoot: return candidate_styles::layout_game_loot(input);
+        case CandidateStyle::GameCrosshair: return candidate_styles::layout_game_crosshair(input);
+        case CandidateStyle::GameFestival: return candidate_styles::layout_game_festival(input);
+        case CandidateStyle::GameRing: return candidate_styles::layout_game_ring(input);
+        case CandidateStyle::GameHit: return candidate_styles::layout_game_hit(input);
+        case CandidateStyle::GameHack: return candidate_styles::layout_game_hack(input);
         case CandidateStyle::AdaptiveFlow:
         default: return candidate_styles::layout_adaptive_flow(input);
     }

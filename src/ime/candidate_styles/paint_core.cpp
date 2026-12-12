@@ -19,6 +19,20 @@ void paint_candidate_window(const CandidatePaintContext& context) {
         case CandidateStyle::Metro: candidate_styles::paint_metro(context); break;
         case CandidateStyle::Terminal: candidate_styles::paint_terminal(context); break;
         case CandidateStyle::Neon: candidate_styles::paint_neon(context); break;
+        case CandidateStyle::GameChannel: candidate_styles::paint_game_channel(context); break;
+        case CandidateStyle::GameCraft: candidate_styles::paint_game_craft(context); break;
+        case CandidateStyle::GameTape: candidate_styles::paint_game_tape(context); break;
+        case CandidateStyle::GamePrime: candidate_styles::paint_game_prime(context); break;
+        case CandidateStyle::GameRansom: candidate_styles::paint_game_ransom(context); break;
+        case CandidateStyle::GameTurf: candidate_styles::paint_game_turf(context); break;
+        case CandidateStyle::GameCards: candidate_styles::paint_game_cards(context); break;
+        case CandidateStyle::GameField: candidate_styles::paint_game_field(context); break;
+        case CandidateStyle::GameLoot: candidate_styles::paint_game_loot(context); break;
+        case CandidateStyle::GameCrosshair: candidate_styles::paint_game_crosshair(context); break;
+        case CandidateStyle::GameFestival: candidate_styles::paint_game_festival(context); break;
+        case CandidateStyle::GameRing: candidate_styles::paint_game_ring(context); break;
+        case CandidateStyle::GameHit: candidate_styles::paint_game_hit(context); break;
+        case CandidateStyle::GameHack: candidate_styles::paint_game_hack(context); break;
         case CandidateStyle::AdaptiveFlow:
         default: candidate_styles::paint_adaptive_flow(context); break;
     }
@@ -38,6 +52,20 @@ RECT candidate_marker_target(const CandidateLayoutResult& layout, std::optional<
         case CandidateStyle::Metro: return candidate_styles::marker_metro(layout, hovered);
         case CandidateStyle::Terminal: return candidate_styles::marker_terminal(layout, hovered);
         case CandidateStyle::Neon: return candidate_styles::marker_neon(layout, hovered);
+        case CandidateStyle::GameChannel: return candidate_styles::marker_game_channel(layout, hovered);
+        case CandidateStyle::GameCraft: return candidate_styles::marker_game_craft(layout, hovered);
+        case CandidateStyle::GameTape: return candidate_styles::marker_game_tape(layout, hovered);
+        case CandidateStyle::GamePrime: return candidate_styles::marker_game_prime(layout, hovered);
+        case CandidateStyle::GameRansom: return candidate_styles::marker_game_ransom(layout, hovered);
+        case CandidateStyle::GameTurf: return candidate_styles::marker_game_turf(layout, hovered);
+        case CandidateStyle::GameCards: return candidate_styles::marker_game_cards(layout, hovered);
+        case CandidateStyle::GameField: return candidate_styles::marker_game_field(layout, hovered);
+        case CandidateStyle::GameLoot: return candidate_styles::marker_game_loot(layout, hovered);
+        case CandidateStyle::GameCrosshair: return candidate_styles::marker_game_crosshair(layout, hovered);
+        case CandidateStyle::GameFestival: return candidate_styles::marker_game_festival(layout, hovered);
+        case CandidateStyle::GameRing: return candidate_styles::marker_game_ring(layout, hovered);
+        case CandidateStyle::GameHit: return candidate_styles::marker_game_hit(layout, hovered);
+        case CandidateStyle::GameHack: return candidate_styles::marker_game_hack(layout, hovered);
         case CandidateStyle::AdaptiveFlow:
         default: return candidate_styles::marker_adaptive_flow(layout, hovered);
     }
@@ -49,11 +77,13 @@ RECT candidate_track_target(const CandidateLayoutResult& layout) {
 }
 
 bool candidate_style_reveals(CandidateStyle style) noexcept {
+    // Every game style plays its appear and refresh beats on new content.
     return style == CandidateStyle::SplitFlap || style == CandidateStyle::Highlighter ||
-           style == CandidateStyle::AdaptiveFlow || style == CandidateStyle::Neon;
+           style == CandidateStyle::AdaptiveFlow || style == CandidateStyle::Neon || candidate_style_is_game(style);
 }
 
 ULONGLONG candidate_style_motion_ms(CandidateStyle style) noexcept {
+    if (candidate_style_is_game(style)) return candidate_styles::game_motion_ms(style);
     // Flow's drop needs the time to stretch out and gather again.
     return style == CandidateStyle::AdaptiveFlow ? 380 : 140;
 }
@@ -61,6 +91,7 @@ ULONGLONG candidate_style_motion_ms(CandidateStyle style) noexcept {
 RECT candidate_marker_frame(CandidateStyle style, const RECT& from, const RECT& to, float t) noexcept {
     t = std::clamp(t, 0.0f, 1.0f);
     if (style == CandidateStyle::AdaptiveFlow) return candidate_styles::flow_drop_frame(from, to, t);
+    if (candidate_style_is_game(style)) return candidate_styles::game_marker_frame(style, from, to, t);
     // Ease out: quick to leave, precise to arrive; no overshoot.
     const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
     const auto mix = [eased](LONG a, LONG b) { return static_cast<LONG>(std::lround(a + (b - a) * eased)); };

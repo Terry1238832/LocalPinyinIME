@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { CandidatePreview, StyleThumbnail, candidateStyles, previewSample } from './CandidatePreview';
 import { InputOptions } from './InputOptions';
 import { StyleGallery } from './StyleGallery';
+import { StyleShuffleSettings } from './StyleShuffle';
 import { BrandMark, Icon, type IconName } from './icons';
 import { asError, Badge, ErrorNotice, formatNumber, InfoButton, Keys, Meter, MiniCandidates, Modal, PageHeader, SaveStatus, SettingRow, SettingStatus, SettingsGroup, Switch } from './components';
 import { KeyDemo, TypingDemo } from './FeatureDemo';
@@ -82,6 +83,7 @@ export function AppearancePage({ state, saving, saveSettings }: SettingsPageProp
       </div>
     </section>
     <StyleGallery value={candidateStyle} disabled={saving} onChoose={chooseStyle} />
+    <StyleShuffleSettings settings={state.settings} saving={saving} saveSettings={saveSettings} />
   </>;
 }
 

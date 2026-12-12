@@ -83,8 +83,21 @@ add_custom_command(OUTPUT ${localpinyin_dictionary_outputs} ${localpinyin_domain
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${localpinyin_panel_sources}
         "${localpinyin_dictionary_output_dir}/panel"
     DEPENDS ${localpinyin_dictionary_sources} ${localpinyin_domain_sources} ${localpinyin_panel_sources} VERBATIM)
+# The game styles' fonts (OFL), <bin>/fonts/<family>/, beside the dictionary.
+file(GLOB_RECURSE localpinyin_font_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/*.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/*.txt")
+get_filename_component(localpinyin_font_output_dir "${localpinyin_dictionary_output_dir}" DIRECTORY)
+string(APPEND localpinyin_font_output_dir "/fonts")
+set(localpinyin_font_outputs)
+foreach(name IN LISTS localpinyin_font_sources)
+    add_custom_command(OUTPUT "${localpinyin_font_output_dir}/${name}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/${name}"
+            "${localpinyin_font_output_dir}/${name}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/${name}" VERBATIM)
+    list(APPEND localpinyin_font_outputs "${localpinyin_font_output_dir}/${name}")
+endforeach()
 add_custom_target(localpinyin_dictionary_resources ALL DEPENDS ${localpinyin_dictionary_outputs} ${localpinyin_domain_outputs}
-    ${localpinyin_panel_outputs})
+    ${localpinyin_panel_outputs} ${localpinyin_font_outputs})
 function(localpinyin_copy_dictionary_resource target)
     add_dependencies(${target} localpinyin_dictionary_resources)
 endfunction()
@@ -104,7 +117,15 @@ add_library(pinyin_ui STATIC src/ime/candidate_ui.cpp src/settings/settings_stor
     src/ime/candidate_styles/capsule.cpp src/ime/candidate_styles/column_list.cpp
     src/ime/candidate_styles/split_flap.cpp src/ime/candidate_styles/highlighter.cpp
     src/ime/candidate_styles/letter.cpp src/ime/candidate_styles/metro.cpp
-    src/ime/candidate_styles/terminal.cpp src/ime/candidate_styles/neon.cpp)
+    src/ime/candidate_styles/terminal.cpp src/ime/candidate_styles/neon.cpp
+    src/ime/game_tally.cpp src/ime/candidate_styles/game_core.cpp
+    src/ime/candidate_styles/game_channel.cpp src/ime/candidate_styles/game_craft.cpp
+    src/ime/candidate_styles/game_tape.cpp src/ime/candidate_styles/game_prime.cpp
+    src/ime/candidate_styles/game_ransom.cpp src/ime/candidate_styles/game_turf.cpp
+    src/ime/candidate_styles/game_cards.cpp src/ime/candidate_styles/game_field.cpp
+    src/ime/candidate_styles/game_loot.cpp src/ime/candidate_styles/game_crosshair.cpp
+    src/ime/candidate_styles/game_festival.cpp src/ime/candidate_styles/game_ring.cpp
+    src/ime/candidate_styles/game_hit.cpp src/ime/candidate_styles/game_hack.cpp)
 target_link_libraries(pinyin_ui PUBLIC pinyin_common d2d1 dwrite windowscodecs)
 add_library(pinyin_settings STATIC src/settings/dictionary_catalog.cpp)
 target_link_libraries(pinyin_settings PUBLIC pinyin_ui pinyin_engine comctl32 advapi32)

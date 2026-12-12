@@ -585,10 +585,16 @@ int main() {
                         REQUIRE_EQ(first.style, style);
                         REQUIRE_TRUE(is_inside(input.work_area, first.panel_screen_rect));
                         REQUIRE_EQ(first.page_indices.front(), UINT{0});
-                        // Column List stacks one candidate per row.
-                        const bool stacked = style == CandidateStyle::ColumnList;
-                        const bool one_row = !stacked && (style != CandidateStyle::AdaptiveFlow ||
-                                                          first.flow_form == CandidateFlowForm::Compact);
+                        // Column List, Channel Takeover and Hit Confirm stack one
+                        // candidate per row; Commo Ring sets them round a dial, or
+                        // lists them where the dial does not fit (no side card).
+                        const bool ring_list = style == CandidateStyle::GameRing &&
+                                               first.footer_rect.bottom <= first.footer_rect.top;
+                        const bool stacked = style == CandidateStyle::ColumnList || style == CandidateStyle::GameChannel ||
+                                             style == CandidateStyle::GameHit || ring_list;
+                        const bool dial = style == CandidateStyle::GameRing && !ring_list;
+                        const bool one_row = !stacked && !dial && (style != CandidateStyle::AdaptiveFlow ||
+                                                                   first.flow_form == CandidateFlowForm::Compact);
                         std::vector<size_t> visited;
                         for (size_t page = 0; page < first.page_indices.size(); ++page) {
                             input.selected_index = first.page_indices[page];
@@ -618,17 +624,19 @@ int main() {
                                 } else if (stacked) {
                                     REQUIRE_EQ(item.bounds.left, current.items.front().bounds.left);
                                     if (slot > 0) REQUIRE_TRUE(item.bounds.top >= current.items[slot - 1].bounds.bottom);
-                                } else if (current.flow_form == CandidateFlowForm::Balanced && slot > 0) {
+                                } else if (style == CandidateStyle::AdaptiveFlow && current.flow_form == CandidateFlowForm::Balanced &&
+                                           slot > 0) {
                                     REQUIRE_EQ(item.bounds.top, current.items[1].bounds.top);
                                     REQUIRE_TRUE(item.bounds.top >= current.focus_rect.bottom);
-                                } else if (current.flow_form == CandidateFlowForm::Expanded && slot > 0) {
+                                } else if (style == CandidateStyle::AdaptiveFlow && current.flow_form == CandidateFlowForm::Expanded &&
+                                           slot > 0) {
                                     REQUIRE_TRUE(item.bounds.top >= current.items[slot - 1].bounds.bottom);
                                 }
                                 REQUIRE_EQ(item.display_text, input.candidate_texts[item.candidate_index]);
                                 REQUIRE_EQ(candidate_model_index(current, item.candidate_index, input.candidate_texts),
                                     std::optional<size_t>{item.candidate_index});
                                 if (item.candidate_index == 4) {
-                                    REQUIRE_TRUE(item.truncated || current.flow_form == CandidateFlowForm::Expanded);
+                                    REQUIRE_TRUE(item.truncated || (style == CandidateStyle::AdaptiveFlow && current.flow_form == CandidateFlowForm::Expanded));
                                     REQUIRE_EQ(item.display_text.size(), size_t{80});
                                 }
                                 visited.push_back(item.candidate_index);
@@ -1090,6 +1098,52 @@ int main() {
     REQUIRE_EQ(parse_candidate_style(L""), kDefaultCandidateStyle);
     REQUIRE_EQ(parse_candidate_style(L"aurora"), kDefaultCandidateStyle);
     REQUIRE_EQ(parse_candidate_style(L"RAIL"), CandidateStyle::CursorRail);
+    // The random style: its frequencies round-trip; anything unknown is off.
+    for (const auto shuffle : {CandidateShuffle::Off, CandidateShuffle::EachShow, CandidateShuffle::Minutes5,
+                               CandidateShuffle::Minutes30, CandidateShuffle::Hourly, CandidateShuffle::Daily})
+        REQUIRE_EQ(parse_candidate_shuffle(candidate_shuffle_to_string(shuffle)), shuffle);
+    REQUIRE_EQ(parse_candidate_shuffle(L""), CandidateShuffle::Off);
+    REQUIRE_EQ(parse_candidate_shuffle(L"2m"), CandidateShuffle::Off);
+    REQUIRE_EQ(parse_candidate_shuffle(L"5M"), CandidateShuffle::Minutes5);
+    REQUIRE_TRUE(known_candidate_style(L"hack") && known_candidate_style(L"Flow"));
+    REQUIRE_TRUE(!known_candidate_style(L"") && !known_candidate_style(L"aurora"));
+    // Its pool keeps known ids, each once, in the gallery's order.
+    REQUIRE_EQ(candidate_style_list_to_string(parse_candidate_style_list(L"hack,aurora,RAIL,,hack,channel")),
+               std::wstring(L"rail,channel,hack"));
+    REQUIRE_TRUE(parse_candidate_style_list(L"").empty());
+    REQUIRE_EQ(shuffled_candidate_style({}, 7), kDefaultCandidateStyle);
+    REQUIRE_EQ(shuffled_candidate_style({CandidateStyle::Neon}, 9), CandidateStyle::Neon);
+    // Each round shows every style once, in an order of its own, and no style
+    // comes twice running, across rounds too; a turn always gives one style.
+    for (size_t n = 2; n <= kCandidateStyles.size(); ++n) {
+        const std::vector<CandidateStyle> pool(kCandidateStyles.begin(), kCandidateStyles.begin() + n);
+        std::optional<CandidateStyle> last;
+        std::vector<std::vector<CandidateStyle>> rounds;
+        for (unsigned long long round = 0; round < 40; ++round) {
+            std::vector<CandidateStyle> seen;
+            for (unsigned long long turn = round * n; turn < (round + 1) * n; ++turn) {
+                const auto style = shuffled_candidate_style(pool, turn);
+                REQUIRE_TRUE(!last || *last != style);
+                REQUIRE_EQ(shuffled_candidate_style(pool, turn), style);
+                seen.push_back(style);
+                last = style;
+            }
+            rounds.push_back(seen);
+            std::sort(seen.begin(), seen.end());
+            REQUIRE_TRUE(std::adjacent_find(seen.begin(), seen.end()) == seen.end());
+        }
+        if (n >= 4) {
+            std::sort(rounds.begin(), rounds.end());
+            REQUIRE_TRUE(std::unique(rounds.begin(), rounds.end()) - rounds.begin() > 10);
+        }
+    }
+    // A timed turn counts whole periods: UTC for minutes and hours, local
+    // time for the day; showing each time has no clock turn.
+    REQUIRE_EQ(candidate_shuffle_turn(CandidateShuffle::Minutes5, 14, 0), 2ULL);
+    REQUIRE_EQ(candidate_shuffle_turn(CandidateShuffle::Minutes30, 59, 0), 1ULL);
+    REQUIRE_EQ(candidate_shuffle_turn(CandidateShuffle::Hourly, 125, 0), 2ULL);
+    REQUIRE_EQ(candidate_shuffle_turn(CandidateShuffle::Daily, 0, 1440ULL * 3 + 5), 3ULL);
+    REQUIRE_EQ(candidate_shuffle_turn(CandidateShuffle::EachShow, 1000, 1000), 0ULL);
     REQUIRE_EQ(kDefaultCandidateStyle, CandidateStyle::AdaptiveFlow);
     REQUIRE_EQ(std::wstring(candidate_font_family(CandidateFontFace::Numeral)), std::wstring(L"Segoe UI"));
 

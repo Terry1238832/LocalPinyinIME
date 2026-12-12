@@ -1,9 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { candidateStyleIds, clipboardRetentionChoices, type AppState, type Settings } from '../src/types';
+import { candidateStyleIds, clipboardRetentionChoices, styleShuffleChoices, type AppState, type Settings } from '../src/types';
 import { exportBackup, inspectBackup, importBackup } from './backup';
 import { clipboardFile, installClipboardHandlers } from './clipboard';
 import { linkArguments, Panel, panelArguments, type PanelTarget } from './panel';
@@ -178,6 +178,8 @@ function installHandlers() {
       throw new Error('设置选项无效。');
     if (!['system', 'light', 'dark'].includes(String(settings.theme)) ||
         !(candidateStyleIds as readonly string[]).includes(String(settings.candidateStyle)) || !Number.isInteger(settings.textSize) ||
+        !(styleShuffleChoices as readonly string[]).includes(String(settings.styleShuffle)) || !Array.isArray(settings.styleShufflePool) ||
+        settings.styleShufflePool.some(id => !(candidateStyleIds as readonly string[]).includes(String(id))) ||
         (settings.textSize as number) < 1 || (settings.textSize as number) > 7 || typeof settings.shiftToggleEnabled !== 'boolean' ||
         typeof settings.predictionEnabled !== 'boolean')
       throw new Error('设置选项无效。');
@@ -186,6 +188,7 @@ function installHandlers() {
       // Fuzzy pairs in the canonical order the native settings use.
       const pairs = fuzzyIds.filter(id => (fuzzy as string[]).includes(id)).join(',');
       const scenes = domainIds.filter(id => (domains as string[]).includes(id)).join(',');
+      const shufflePool = candidateStyleIds.filter(id => (settings.styleShufflePool as string[]).includes(id)).join(',');
       await bridge('save-settings', [String(settings.theme), String(settings.textSize), String(settings.shiftToggleEnabled),
         String(settings.predictionEnabled), String(settings.candidateStyle), `typoCorrection=${settings.typoCorrection}`,
         `mixedEnglish=${settings.mixedEnglish}`, `fuzzyPinyin=${pairs}`, `doublePinyin=${settings.doublePinyin}`,
@@ -196,7 +199,8 @@ function installHandlers() {
         `panelResident=${settings.panelResident}`, `emojiCandidates=${settings.emojiCandidates}`,
         `englishAutocorrect=${settings.englishAutocorrect}`, `englishSentence=${settings.englishSentence}`,
         `englishIme=${settings.englishIme}`, `imeSwitchKey=${settings.imeSwitchKey}`,
-        `clipboardHistory=${settings.clipboardHistory}`, `clipboardRetentionDays=${settings.clipboardRetentionDays}`]);
+        `clipboardHistory=${settings.clipboardHistory}`, `clipboardRetentionDays=${settings.clipboardRetentionDays}`,
+        `styleShuffle=${settings.styleShuffle}`, `styleShufflePool=${shufflePool}`]);
       // The recorder starts with the setting and leaves with it, also at sign-in.
       if (settings.clipboardHistory !== before)
         await bridge('clipboard-agent', [settings.clipboardHistory === 'on' ? 'start' : 'stop']).catch(() => undefined);
@@ -334,6 +338,18 @@ async function openSettings() {
 const mediaTypes: Record<string, string> = { '.png': 'image/png', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.bmp': 'image/bmp' };
 // Pictures the panel shows: the user's stickers and copied images.
+// The candidate windows' typefaces (resources/fonts), for the game styles'
+// previews: installed beside the settings program as bin\fonts, and read
+// from the source tree when it runs from there.
+function fontFile(pathname: string): string | null {
+  const [, folder, name] = /^\/fonts\/([a-z0-9]+)\/([A-Za-z0-9\-[\],]+\.ttf)$/.exec(pathname) ?? [];
+  if (!folder) return null;
+  for (const root of [path.join(path.dirname(process.execPath), 'fonts'), path.resolve(app.getAppPath(), '..', 'resources', 'fonts')]) {
+    const file = path.join(root, folder, name);
+    if (existsSync(file)) return file;
+  }
+  return null;
+}
 async function media(pathname: string): Promise<{ file: string; type: string } | null> {
   const [, kind, name] = /^\/media\/(stickers|clipboard)\/([^/]+)$/.exec(pathname) ?? [];
   if (kind === 'stickers') return panel ? panel.stickerFile(name) : null;
@@ -378,6 +394,13 @@ else {
           if (!found) return new Response('', { status: 404 });
           const body = await readFile(found.file);
           return new Response(request.method === 'HEAD' ? null : body, { headers: { 'Content-Type': found.type,
+            'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' } });
+        }
+        if (pathname.startsWith('/fonts/')) {
+          const file = fontFile(pathname);
+          if (!file) return new Response('', { status: 404 });
+          const body = await readFile(file);
+          return new Response(request.method === 'HEAD' ? null : body, { headers: { 'Content-Type': 'font/ttf',
             'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' } });
         }
         const filename = path.resolve(dist, '.' + pathname);

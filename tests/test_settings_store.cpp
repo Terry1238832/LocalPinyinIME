@@ -82,6 +82,25 @@ int main() {
         REQUIRE_TRUE(!styled.show_key_hints);
     }
     options.style = kDefaultCandidateStyle;
+    // The random style is off with an empty pool until chosen, and round-trips.
+    REQUIRE_EQ(store.load_candidate_options().shuffle, CandidateShuffle::Off);
+    REQUIRE_TRUE(store.load_candidate_options().shuffle_pool.empty());
+    options.shuffle = CandidateShuffle::Minutes5;
+    options.shuffle_pool = {CandidateStyle::CursorRail, CandidateStyle::GameRing, CandidateStyle::GameHack};
+    REQUIRE_TRUE(store.save_candidate_options(options));
+    {
+        const auto shuffled = store.load_candidate_options();
+        REQUIRE_EQ(shuffled.shuffle, CandidateShuffle::Minutes5);
+        REQUIRE_TRUE(shuffled.shuffle_pool == options.shuffle_pool);
+        REQUIRE_EQ(shuffled.style, kDefaultCandidateStyle);
+        REQUIRE_EQ(shuffled.theme_mode, CandidateThemeMode::Dark);
+    }
+    options.shuffle = CandidateShuffle::Off;
+    REQUIRE_TRUE(store.save_candidate_options(options));
+    REQUIRE_EQ(store.load_candidate_options().shuffle, CandidateShuffle::Off);
+    REQUIRE_EQ(store.load_candidate_options().shuffle_pool.size(), size_t{3});
+    options.shuffle_pool.clear();
+    REQUIRE_TRUE(store.save_candidate_options(options));
 
     const auto dictionary = root / L"core_zh_pinyin.tsv";
     const auto learning = std::filesystem::path(store.learning_data_path());

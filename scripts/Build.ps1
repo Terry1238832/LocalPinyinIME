@@ -122,6 +122,9 @@ New-Item -ItemType Directory -Path (Join-Path $stageRoot 'bin\dictionary\domains
 Copy-Item -Path (Join-Path $sourceRoot 'resources\dictionary\domains\*.tsv') -Destination (Join-Path $stageRoot 'bin\dictionary\domains')
 New-Item -ItemType Directory -Path (Join-Path $stageRoot 'bin\dictionary\panel') -Force | Out-Null
 Copy-Item -Path (Join-Path $sourceRoot 'resources\dictionary\panel\*.tsv') -Destination (Join-Path $stageRoot 'bin\dictionary\panel')
+# The game styles' fonts (OFL), each family with its license; both builds of
+# the input method and the settings app read them from here.
+Copy-Item -LiteralPath (Join-Path $sourceRoot 'resources\fonts') -Destination (Join-Path $stageRoot 'bin') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'LICENSE') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'resources\THIRD_PARTY_NOTICES.txt') -Destination $stageRoot
 $versionHeader = Get-Content -LiteralPath (Join-Path $buildRoot 'generated\localpinyin_version.h') -Raw
