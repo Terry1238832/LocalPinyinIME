@@ -1,6 +1,7 @@
 #include "test_common.h"
 #include "../src/ime/candidate_ui.h"
 #include "../src/ime/candidate_window.h"
+#include "../src/ime/caret_anchor.h"
 #include "../src/ime/candidate_styles/paint_core.h"
 #include "localpinyin_design_tokens.h"
 
@@ -534,6 +535,37 @@ int main() {
     REQUIRE_EQ(bottom.placement, CandidatePlacement::Above);
     REQUIRE_TRUE(is_inside(work, bottom.panel_screen_rect));
     REQUIRE_TRUE(bottom.panel_screen_rect.bottom <= 560);
+
+    // A caret reported as a sliver at the foot of the line (some apps do)
+    // counts as a whole line: a window above it leaves the text uncovered.
+    for (const auto style : kCandidateStyles) {
+        for (const int dpi : {96, 144}) {
+            CandidateWindowOptions styled;
+            styled.style = style;
+            const int foot = 1000;
+            const auto sliver = layout_for({L"\u6587\u7269", L"\u6587\u7269\u5927\u6211"},
+                                           make_rect(300, foot - 1, 301, foot), make_rect(0, 0, 1600, 1040), dpi, styled);
+            REQUIRE_TRUE(sliver.visible);
+            REQUIRE_EQ(sliver.placement, CandidatePlacement::Above);
+            REQUIRE_TRUE(sliver.panel_screen_rect.bottom <= foot - MulDiv(20, dpi, 96));
+        }
+    }
+    // The composition's own line joins the caret's when it is on the same
+    // line; a whole control, another place or nothing at all is ignored.
+    {
+        const RECT foot = make_rect(300, 244, 301, 245);
+        const RECT merged = merge_caret_line(foot, make_rect(240, 230, 301, 246));
+        REQUIRE_TRUE(merged.left == 300 && merged.right == 301 && merged.top == 230 && merged.bottom == 246);
+        const RECT below = merge_caret_line(make_rect(300, 246, 301, 262), make_rect(240, 230, 300, 246));
+        REQUIRE_TRUE(below.top == 230 && below.bottom == 262);
+        const RECT wrapped = merge_caret_line(make_rect(120, 290, 121, 310), make_rect(40, 230, 600, 310));
+        REQUIRE_TRUE(wrapped.top == 230 && wrapped.bottom == 310 && wrapped.left == 120);
+        for (const RECT& ignored : {make_rect(0, 0, 1600, 1000), make_rect(240, 30, 300, 46), make_rect(240, 300, 300, 316),
+                                    make_rect(900, 230, 960, 246), make_rect(0, 0, 0, 0)}) {
+            const RECT same = merge_caret_line(make_rect(300, 244, 301, 264), ignored);
+            REQUIRE_TRUE(same.left == 300 && same.top == 244 && same.right == 301 && same.bottom == 264);
+        }
+    }
 
     const auto top = layout_for({L"\u4F60\u597D"}, make_rect(100, 4, 101, 24), work);
     REQUIRE_TRUE(top.visible);

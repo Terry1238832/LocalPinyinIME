@@ -1,8 +1,8 @@
 // Craft (字块合成, board 02): a crafting table in flat grey blocks. The pinyin
 // letters fill a 3x3 crafting grid, consonants as grey cobble and vowels (with
 // a following n or ng) as gold, so the syllables read at a glance; the arrow
-// leads to the result slot holding the current choice. Candidates are item
-// slots, sunk into the table; the current one gets a white frame. The bar
+// leads straight into the item slots, the candidates, sunk into the table;
+// the current one gets a white frame. The bar
 // below is experience: one level per 12 committed characters. Everything moves
 // in whole pixels on 50 ms ticks.
 #include "game_core.h"
@@ -36,10 +36,10 @@ constexpr COLORREF kNumber = hex(0xFFD84A);
 constexpr COLORREF kXp = hex(0x80FF20);
 constexpr COLORREF kXpDark = hex(0x4FB010);
 
-// The craft area left of the slots: insets, the grid, the arrow and the
-// result slot (at least 52 wide), then a 3 px divider.
+// The craft area left of the slots: the inset, the grid, the arrow, and room
+// for the current slot's frame (5 px outside it).
 constexpr float kGrid = 3 * 20 + 2 * 2;
-constexpr float kCraftFixed = 12 + kGrid + 6 + 22 + 6 + 10 + 3 + 6 + 4;
+constexpr float kCraft = 12 + kGrid + 6 + 22 + 12;
 
 bool is_vowel(wchar_t ch) {
     ch = static_cast<wchar_t>(std::towlower(ch));
@@ -64,17 +64,6 @@ std::vector<std::pair<wchar_t, bool>> blocks(const std::wstring& query) {
             letters[i].second = true;
     }
     return letters;
-}
-
-// The result slot: the current word's width, 52 to 96 plan px.
-int result_width(const CandidateLayoutInput& input, float s) {
-    if (input.candidate_texts.empty()) return 52;
-    const size_t chosen = (std::min)(input.selected_index, input.candidate_texts.size() - 1);
-    int width = 0;
-    const int font = static_cast<int>(20 * s + 0.5f);
-    if (input.measure) width = input.measure(input.candidate_texts[chosen], font, FW_BOLD, CandidateFontFace::Ui);
-    if (width <= 0) width = estimate_candidate_text_width_px(input.candidate_texts[chosen], font);
-    return std::clamp(static_cast<int>(width / s + 0.5f) + 20, 52, 96);
 }
 
 void sunk(ModernRenderer& canvas, const RECT& rect, COLORREF fill, float width) {
@@ -104,9 +93,8 @@ CandidateLayoutResult layout_game_craft(const CandidateLayoutInput& input) {
     const auto frame = candidate_layout::Frame::begin(input);
     const int work = frame ? frame->work_width() : 0;
     const float s = fit_scale(scale_for(input), work, spec.min_width, spec.margin);
-    const float craft = kCraftFixed + static_cast<float>(result_width(input, s));
     const float room = work > 0 ? work / s - 2 * spec.margin : 1e6f;
-    spec.pad_left = room >= craft + 300.0f ? craft : 10.0f;
+    spec.pad_left = room >= kCraft + 300.0f ? kCraft : 10.0f;
     spec.pad_right = 10;
     spec.pad_top = 15;
     spec.pad_bottom = 15;
@@ -194,16 +182,6 @@ void paint_game_craft(const CandidatePaintContext& context) {
         canvas.fill(RECT{ax, ay + 3 * u2, ax + 7 * u2, ay + 5 * u2}, kSlot);
         for (int i = 0; i < 4; ++i)
             canvas.fill(RECT{ax + (7 + i) * u2, ay + i * u2, ax + (8 + i) * u2, ay + (8 - i) * u2}, kSlot);
-        // The result slot: the current choice.
-        const int result_left = ax + sc.px(22) + sc.px(6);
-        const int divider = row.left - sc.px(4) - sc.px(6) - sc.px(3);
-        const RECT result{result_left, (body_top + body_bottom) / 2 - sc.px(26), divider - sc.px(10),
-                          (body_top + body_bottom) / 2 + sc.px(26)};
-        sunk(canvas, result, kSlot, sc.f(2));
-        if (const CandidateItemLayout* chosen = candidate_paint::selected_item(layout))
-            shadowed(canvas, sc, fit_head(canvas, sc, chosen->display_text, result.right - result.left - sc.px(10), 20, FW_BOLD,
-                                          font::kYaHei), result, kWhite, kShadow, 20, FW_BOLD, font::kYaHei, kCenter, 2);
-        canvas.fill(RECT{divider, body_top, divider + sc.px(3), body_bottom}, kSlot);
     }
 
     // The item slots.

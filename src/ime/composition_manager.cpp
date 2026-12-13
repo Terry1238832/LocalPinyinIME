@@ -1,4 +1,5 @@
 #include "composition_manager.h"
+#include "caret_anchor.h"
 
 #include "globals.h"
 #include "../common/logging.h"
@@ -664,13 +665,17 @@ HRESULT CompositionManager::do_caret_rect(TfEditCookie cookie, ITfContext* conte
 
     ITfRange* caret_range = nullptr;
     hr = composition_range->Clone(&caret_range);
-    composition_range->Release();
+    // The composition's own text, kept to find its line (merge_caret_line).
+    ITfRange* text_range = composition_ ? composition_range : nullptr;
+    if (!text_range) composition_range->Release();
     if (FAILED(hr)) {
+        if (text_range) text_range->Release();
         return hr;
     }
 
     hr = caret_range->Collapse(cookie, TF_ANCHOR_END);
     if (FAILED(hr)) {
+        if (text_range) text_range->Release();
         caret_range->Release();
         return hr;
     }
@@ -681,6 +686,7 @@ HRESULT CompositionManager::do_caret_rect(TfEditCookie cookie, ITfContext* conte
         diagnostics->active_view_hr = hr;
     }
     if (FAILED(hr)) {
+        if (text_range) text_range->Release();
         caret_range->Release();
         return hr;
     }
@@ -699,6 +705,12 @@ HRESULT CompositionManager::do_caret_rect(TfEditCookie cookie, ITfContext* conte
         diagnostics->get_text_ext_nolayout = hr == TF_E_NOLAYOUT;
         diagnostics->text_ext_clipped = clipped != FALSE;
     }
+    if (hr == S_OK && text_range) {
+        RECT text{};
+        BOOL text_clipped = FALSE;
+        if (view->GetTextExt(cookie, text_range, &text, &text_clipped) == S_OK) *rect = merge_caret_line(*rect, text);
+    }
+    if (text_range) text_range->Release();
     view->Release();
     caret_range->Release();
     return hr;

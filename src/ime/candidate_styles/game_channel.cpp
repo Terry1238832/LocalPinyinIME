@@ -1,7 +1,8 @@
 // Channel (频道接管, board 01): a diagnostic panel on black. The pinyin is a
 // green terminal line with a trailing ghost on a cobalt channel bar; at the
-// left a segmented ring is the source, one lit segment per letter typed, the
-// letter count still in its middle; five wires carry it to the candidate rows,
+// left a segmented ring is the source, one lit segment per letter typed (a
+// full ring goes round again in the next color), the letter count in its
+// middle; five wires carry it to the candidate rows,
 // the one to the current choice thicker and green. Each row ends in its
 // character's real code point. The reading bar counts real typing: keys per
 // minute over the last 3 s, this message's characters and deletions, and the
@@ -32,6 +33,8 @@ constexpr COLORREF kWire = hex(0x2B3C9A);
 constexpr COLORREF kSegment = hex(0x141D52);
 constexpr COLORREF kHover = hex(0x0B1340);
 constexpr COLORREF kButtonHover = hex(0x0A2BD0);
+// The ring's laps: each 16 letters it goes round again in the next color.
+constexpr COLORREF kLaps[] = {kGreen, hex(0x2FD8FF), hex(0xFF4FB4), hex(0xFF9A1F)};
 
 constexpr float kSide = 136.0f;      // the source panel
 constexpr float kRingX = 44.0f;      // the ring's center in it
@@ -135,7 +138,13 @@ void paint_game_channel(const CandidatePaintContext& context) {
               kMuted, 9, FW_BOLD, L"Space Mono;track=6");
         canvas.ellipse_outline(cx, cy, sc.f(19.5f), sc.f(19.5f), hex(0x1C2A70), sc.f(1));
         canvas.ellipse_outline(cx, cy, sc.f(40.5f), sc.f(40.5f), hex(0x141C48), sc.f(1));
-        const int lit = (std::min)(16, letters(state.query));
+        // One segment a letter. A full ring goes round again in the next
+        // color over the last lap, which dims beneath it.
+        const int count = letters(state.query);
+        const int lap = count > 0 ? (count - 1) / 16 : 0;
+        const int lit = count - lap * 16;
+        const COLORREF lap_color = kLaps[lap % 4];
+        const COLORREF under = lap > 0 ? blend(kLaps[(lap - 1) % 4], kSegment, 0.55f) : kSegment;
         for (int i = 0; i < 16; ++i) {
             const float a = i * 22.5f * 3.14159265f / 180.0f;
             const float ca = std::cos(a), sa = std::sin(a);
@@ -146,10 +155,10 @@ void paint_game_channel(const CandidatePaintContext& context) {
             const float hw = sc.f(3.5f), r0 = sc.f(29.0f - 5.5f), r1 = sc.f(29.0f + 5.5f);
             const bool newest = i == lit - 1 && beat.live() && beat.ms < 50.0f;
             canvas.polygon({at(-hw, -r1), at(hw, -r1), at(hw, -r0), at(-hw, -r0)},
-                           i < lit ? (newest ? kYellow : kGreen) : kSegment);
+                           i < lit ? (newest ? kYellow : lap_color) : under);
         }
-        label(canvas, sc, padded(lit, 2), box(cx - sc.f(30), cy - sc.f(12), cx + sc.f(30), cy + sc.f(12)), kGreen, 17, FW_BLACK,
-              font::kDoto, kCenter);
+        label(canvas, sc, padded(count, 2), box(cx - sc.f(30), cy - sc.f(12), cx + sc.f(30), cy + sc.f(12)), lap_color, 17,
+              FW_BLACK, font::kDoto, kCenter);
         label(canvas, sc, L"→ 载体 " + std::to_wstring(layout.items.size()),
               RECT{side.left + sc.px(8), side.bottom - sc.px(19), side.right, side.bottom - sc.px(5)}, kMuted, 9, FW_BOLD,
               L"Space Mono;track=6");

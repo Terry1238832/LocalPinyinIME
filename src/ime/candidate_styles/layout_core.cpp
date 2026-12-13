@@ -114,6 +114,11 @@ PageSlice apply_pages(CandidateLayoutResult& result, const CandidateLayoutInput&
     return slice;
 }
 
+namespace {
+// The least height a caret's line is taken to have (see place_near_caret).
+constexpr int kMinCaretLineDip = 20;
+}  // namespace
+
 void set_panel(CandidateLayoutResult& result, int margin, int panel_width, int panel_height) {
     result.visible = true;
     result.shadow_margin_px = margin;
@@ -131,7 +136,11 @@ void place_near_caret(CandidateLayoutResult& result, const CandidateLayoutInput&
     const int desired_x = input.caret_rect.left - (anchor_x - margin);
     const int panel_x = clamp_int(desired_x, work.left, work.right - panel_width);
     const int below_y = input.caret_rect.bottom + placement_gap;
-    const int above_y = input.caret_rect.top - panel_height - placement_gap;
+    // A caret shorter than a line (some apps report a sliver at its foot)
+    // counts as a whole line, so a window above it never covers the text.
+    const int caret_top = (std::min)(static_cast<int>(input.caret_rect.top),
+                                     static_cast<int>(input.caret_rect.bottom) - scale_dip(kMinCaretLineDip, result.dpi));
+    const int above_y = caret_top - panel_height - placement_gap;
     result.placement = CandidatePlacement::Below;
     int desired_y = below_y;
     if (below_y + panel_height > work.bottom &&
